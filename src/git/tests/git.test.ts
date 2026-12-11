@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { checkout, git } from '../index.js';
+import { checkout, git, resolveRef } from '../index.js';
 
 it('recreates a cached checkout when its source repository is replaced', async () => {
   const root = await mkdtemp(join(tmpdir(), 'sloppatrol-git-'));
@@ -32,6 +32,37 @@ it('recreates a cached checkout when its source repository is replaced', async (
     const replacement = await initialize();
     expect(await checkout(source, cached, replacement)).toBe(true);
     expect(await git(cached, ['rev-parse', 'HEAD'])).toBe(replacement);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('fails, with the stderr of git, when the remote of a ref cannot be fetched', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'sloppatrol-git-'));
+  const remote = join(root, 'remote.git');
+  const source = join(root, 'source');
+  try {
+    await git(root, ['init', '--bare', '-b', 'main', remote]);
+    await git(root, ['clone', '--quiet', remote, source]);
+    await git(source, [
+      '-c',
+      'user.name=test',
+      '-c',
+      'user.email=test@example.com',
+      '-c',
+      'commit.gpgsign=false',
+      'commit',
+      '--allow-empty',
+      '-m',
+      'initial',
+    ]);
+    await git(source, ['push', '--quiet', 'origin', 'main']);
+    expect(await resolveRef(source, 'origin/main')).toBe(await git(source, ['rev-parse', 'HEAD']));
+    await rm(remote, { recursive: true, force: true });
+    await expect(resolveRef(source, 'origin/main')).rejects.toThrow(/^Cannot fetch origin .*remote\.git/);
+    // A slash in a local branch names no remote: nothing is fetched.
+    await git(source, ['branch', 'feature/local']);
+    expect(await resolveRef(source, 'feature/local')).toBe(await git(source, ['rev-parse', 'HEAD']));
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -34,8 +34,11 @@ export async function doctor(loaded: LoadedConfig, out: (line: string) => void):
       line(false, `${role.padEnd(10)} ${(error as Error).message}`);
     }
   }
-  const sha = await resolveRef(loaded.source, config.patrol.pull);
-  line(Boolean(sha), `patrols ${config.patrol.pull}${sha ? ` at ${sha.slice(0, 10)}` : ': cannot resolve it'}`);
+  const patrolled = await resolveRef(loaded.source, config.patrol.pull).then(
+    (sha) => (sha ? { ok: true, text: ` at ${sha.slice(0, 10)}` } : { ok: false, text: ': cannot resolve it' }),
+    (error: Error) => ({ ok: false, text: `: ${error.message}` }),
+  );
+  line(patrolled.ok, `patrols ${config.patrol.pull}${patrolled.text}`);
   line(config.checks.length > 0, `${config.checks.length} check(s): ${config.checks.map((c) => c.name).join(', ')}`);
   for (const check of config.checks.filter((c) => DIFF_SCOPED.test(c.run)))
     out(

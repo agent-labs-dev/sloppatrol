@@ -15,6 +15,10 @@
 - The TypeScript, React and Python split moves no longer leave re-exports at the old path: the old path becomes the concept's entry, or every import moves.
 - The React page describes one data flow, adapter → service → store → hook → component, with lifecycle effects in one kit of named hooks.
 
+### Fixed
+
+- A cycle fails, with git's error, when it cannot fetch the remote of `patrol.pull`, instead of patrolling the stale remote-tracking ref. `sloppatrol doctor` shows the same error.
+
 ## [0.4.1] - 2026-11-18
 
 ### Fixed
