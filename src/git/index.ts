@@ -18,10 +18,18 @@ export async function tryGit(cwd: string, args: string[], trim = true): Promise<
   }
 }
 
-/** Resolves a ref to a commit, after a fetch when the ref names a remote. */
+/**
+ * Resolves a ref to a commit, after a fetch when the ref names a remote.
+ * A failed fetch throws: the remote-tracking ref would be stale.
+ */
 export async function resolveRef(source: string, ref: string): Promise<string | undefined> {
-  const remote = ref.includes('/') ? ref.split('/')[0] : undefined;
-  if (remote && (await tryGit(source, ['remote']))) await tryGit(source, ['fetch', '--quiet', remote]);
+  const remote = ref.includes('/') ? ref.split('/')[0]! : undefined;
+  const remotes = (await tryGit(source, ['remote']))?.split('\n') ?? [];
+  if (remote && remotes.includes(remote))
+    await git(source, ['fetch', '--quiet', remote]).catch((error: { stderr?: string }) => {
+      const stderr = error.stderr?.trim().replace(/\s+/g, ' ') || String(error);
+      throw new Error(`Cannot fetch ${remote} in ${source}, so ${ref} would be stale: ${stderr}`);
+    });
   return tryGit(source, ['rev-parse', '--verify', `${ref}^{commit}`]);
 }
 
