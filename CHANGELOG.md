@@ -17,6 +17,7 @@
 
 ### Fixed
 
+- The `maxLines` size guard nets verbatim code blocks moved across files, so splitting a large file counts only the lines that actually changed instead of double-counting every moved line.
 - A cycle fails, with git's error, when it cannot fetch the remote of `patrol.pull`, instead of patrolling the stale remote-tracking ref. `sloppatrol doctor` shows the same error.
 
 ## [0.4.1] - 2026-11-18

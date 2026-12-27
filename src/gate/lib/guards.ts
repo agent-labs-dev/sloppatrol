@@ -18,6 +18,163 @@ export type GuardRules = {
   dirFiles: number;
 };
 
+const WORD_LINE = /\w/;
+
+type HunkRef = {
+  file: number;
+  lines: readonly string[];
+  used: boolean[];
+  line: number;
+};
+
+type MoveRun = {
+  removedLines: readonly string[];
+  removedUsed: boolean[];
+  removedStart: number;
+  addedUsed: boolean[];
+  addedStart: number;
+  len: number;
+};
+
+function pairKey(a: string, b: string): string {
+  return `${a}\0${b}`;
+}
+
+function hasWordLines(lines: readonly string[], start: number, len: number): boolean {
+  let count = 0;
+  for (let i = 0; i < len; i++) {
+    const line = lines[start + i];
+    if (line !== undefined && WORD_LINE.test(line)) {
+      count++;
+      if (count >= 2) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Counts lines moved verbatim across files in contiguous runs of at least two
+ * substantive lines, assigning longest moves first so shorter overlaps never
+ * steal a longer move's destination.
+ */
+function movedLines(diff: ChangedFile[]): number {
+  if (diff.length < 2) return 0;
+
+  const addedIndex = new Map<string, HunkRef[]>();
+  for (const [fileIdx, file] of diff.entries()) {
+    for (const lines of file.addedHunks) {
+      const used = Array.from({ length: lines.length }, () => false);
+      for (let line = 0; line + 1 < lines.length; line++) {
+        const first = lines[line];
+        const second = lines[line + 1];
+        if (first === undefined || second === undefined) continue;
+        if (!WORD_LINE.test(first) && !WORD_LINE.test(second)) continue;
+        const key = pairKey(first, second);
+        const refs = addedIndex.get(key);
+        const ref: HunkRef = { file: fileIdx, lines, used, line };
+        if (refs) refs.push(ref);
+        else addedIndex.set(key, [ref]);
+      }
+    }
+  }
+
+  let candidates: MoveRun[] = [];
+  for (const [fileIdx, file] of diff.entries()) {
+    for (const removed of file.removedHunks) {
+      const removedUsed = Array.from({ length: removed.length }, () => false);
+      for (let pos = 0; pos + 1 < removed.length; pos++) {
+        const first = removed[pos];
+        const second = removed[pos + 1];
+        if (first === undefined || second === undefined) continue;
+        const refs = addedIndex.get(pairKey(first, second));
+        if (!refs) continue;
+        for (const ref of refs) {
+          if (ref.file === fileIdx) continue;
+          if (pos > 0 && ref.line > 0 && removed[pos - 1] === ref.lines[ref.line - 1]) {
+            const prev = removed[pos - 1];
+            if ((prev !== undefined && WORD_LINE.test(prev)) || WORD_LINE.test(first)) continue;
+          }
+          let removedStart = pos;
+          let addedStart = ref.line;
+          while (removedStart > 0 && addedStart > 0 && removed[removedStart - 1] === ref.lines[addedStart - 1]) {
+            removedStart--;
+            addedStart--;
+          }
+          let len = 0;
+          while (
+            removedStart + len < removed.length &&
+            addedStart + len < ref.lines.length &&
+            removed[removedStart + len] === ref.lines[addedStart + len]
+          ) {
+            len++;
+          }
+          if (len >= 2 && hasWordLines(removed, removedStart, len)) {
+            candidates.push({
+              removedLines: removed,
+              removedUsed,
+              removedStart,
+              addedUsed: ref.used,
+              addedStart,
+              len,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  let matched = 0;
+  while (candidates.length > 0) {
+    candidates.sort((a, b) => b.len - a.len);
+    const residual: MoveRun[] = [];
+    for (const run of candidates) {
+      let allFree = true;
+      for (let k = 0; k < run.len; k++) {
+        if (run.removedUsed[run.removedStart + k] || run.addedUsed[run.addedStart + k]) {
+          allFree = false;
+          break;
+        }
+      }
+      if (allFree) {
+        for (let k = 0; k < run.len; k++) {
+          run.removedUsed[run.removedStart + k] = true;
+          run.addedUsed[run.addedStart + k] = true;
+        }
+        matched += run.len;
+        continue;
+      }
+      let offset = 0;
+      while (offset < run.len) {
+        if (run.removedUsed[run.removedStart + offset] || run.addedUsed[run.addedStart + offset]) {
+          offset++;
+          continue;
+        }
+        let subLen = 0;
+        while (
+          offset + subLen < run.len &&
+          !run.removedUsed[run.removedStart + offset + subLen] &&
+          !run.addedUsed[run.addedStart + offset + subLen]
+        ) {
+          subLen++;
+        }
+        if (subLen >= 2 && hasWordLines(run.removedLines, run.removedStart + offset, subLen)) {
+          residual.push({
+            removedLines: run.removedLines,
+            removedUsed: run.removedUsed,
+            removedStart: run.removedStart + offset,
+            addedUsed: run.addedUsed,
+            addedStart: run.addedStart + offset,
+            len: subLen,
+          });
+        }
+        offset += subLen;
+      }
+    }
+    candidates = residual;
+  }
+  return matched;
+}
+
 function paths(file: ChangedFile): string[] {
   return file.oldPath && file.oldPath !== file.path ? [file.oldPath, file.path] : [file.path];
 }
@@ -59,10 +216,11 @@ export function checkGuards(diff: ChangedFile[], rules: GuardRules): GuardFindin
   }
   const added = diff.reduce((sum, f) => sum + f.added.length, 0);
   const removed = diff.reduce((sum, f) => sum + f.removed.length, 0);
+  const changedLines = added + removed - 2 * movedLines(diff);
   if (diff.length > rules.maxFiles)
     findings.push({ guard: 'size', detail: `Changes ${diff.length} files; the limit is ${rules.maxFiles}.` });
-  if (added + removed > rules.maxLines)
-    findings.push({ guard: 'size', detail: `Changes ${added + removed} lines; the limit is ${rules.maxLines}.` });
+  if (changedLines > rules.maxLines)
+    findings.push({ guard: 'size', detail: `Changes ${changedLines} lines; the limit is ${rules.maxLines}.` });
   const testsBefore = diff.reduce((sum, f) => sum + count(f.removed, TEST_CASE), 0);
   const testsAfter = diff.reduce((sum, f) => sum + count(f.added, TEST_CASE), 0);
   if (testsAfter < testsBefore)

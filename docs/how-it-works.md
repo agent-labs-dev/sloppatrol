@@ -50,7 +50,7 @@ An agent proposes; code decides. A refactor is kept only when every step below p
 | Frozen files | No manifest, lockfile, tool config, CI file, snapshot or `.env` changes. No path in `ignore`. |
 | No suppression | No added `@ts-ignore`, `eslint-disable`, `# type: ignore`, `as any`, coverage exclusion, or skipped or focused test. A suppression that moves with its code is fine. |
 | Tests kept | The diff removes no test case, and changes no test file that no check runs (`uncheckedTests`). |
-| Size | At most `guards.maxFiles` files and `guards.maxLines` lines. |
+| Size | At most `guards.maxFiles` files and `guards.maxLines` changed lines; verbatim blocks moved across files do not count. |
 | Checks | Every command in `checks` passes, as it passes on `main`. Sloppatrol does no work while `main` is red. |
 | Mutation | A **tests** refactor plants one bug in the unchanged source; a test check must turn red. A test that cannot fail proves nothing. A **source** refactor gets `mutation.sourceBugs` bugs (2 by default) planted on lines it kept, on `main` and on the change: each bug the tests catch on `main` they must still catch, so a refactor cannot move tested code out of the tests' reach. A source refactor that edited only comments and prose plants none: every changed code file must parse to the same tokens as on `main`, line breaks that insert semicolons included. Only TypeScript and JavaScript qualify, because the TypeScript compiler parses them; any other language, MDX included, gets the planted bugs. |
 | Improvement | The assessor scores the changed files before and after, blind. At least one target metric must improve; no scored metric may drop by more than `metrics.tolerance`. |
