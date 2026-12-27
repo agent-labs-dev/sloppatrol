@@ -6,6 +6,8 @@ export type ChangedFile = {
   oldPath?: string;
   added: string[];
   removed: string[];
+  addedHunks: string[][];
+  removedHunks: string[][];
 };
 
 /**
@@ -18,16 +20,38 @@ export async function readDiff(worktree: string, baseSha: string): Promise<Chang
   const patch = await git(worktree, ['diff', '--cached', '-M', '-U0', '--no-color', '--no-ext-diff', baseSha]);
   const files: ChangedFile[] = [];
   let current: ChangedFile | undefined;
+  let addedHunk: string[] | undefined;
+  let removedHunk: string[] | undefined;
   for (const line of patch.split('\n')) {
     if (line.startsWith('diff --git ')) {
       const match = /^diff --git a\/(.+) b\/(.+)$/.exec(line);
-      current = { path: match?.[2] ?? '', added: [], removed: [] };
+      current = { path: match?.[2] ?? '', added: [], removed: [], addedHunks: [], removedHunks: [] };
       if (match && match[1] !== match[2]) current.oldPath = match[1];
       files.push(current);
+      addedHunk = undefined;
+      removedHunk = undefined;
     } else if (!current || line.startsWith('+++ ') || line.startsWith('--- ')) {
       if (current && line === '+++ /dev/null') current.oldPath = current.path;
-    } else if (line.startsWith('+')) current.added.push(line.slice(1));
-    else if (line.startsWith('-')) current.removed.push(line.slice(1));
+    } else if (line.startsWith('@@ ')) {
+      addedHunk = undefined;
+      removedHunk = undefined;
+    } else if (line.startsWith('+')) {
+      const text = line.slice(1);
+      current.added.push(text);
+      if (!addedHunk) {
+        addedHunk = [];
+        current.addedHunks.push(addedHunk);
+      }
+      addedHunk.push(text);
+    } else if (line.startsWith('-')) {
+      const text = line.slice(1);
+      current.removed.push(text);
+      if (!removedHunk) {
+        removedHunk = [];
+        current.removedHunks.push(removedHunk);
+      }
+      removedHunk.push(text);
+    }
   }
   return files;
 }
