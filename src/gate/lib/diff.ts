@@ -17,7 +17,16 @@ export type ChangedFile = {
  */
 export async function readDiff(worktree: string, baseSha: string): Promise<ChangedFile[]> {
   await git(worktree, ['add', '-A']);
-  const patch = await git(worktree, ['diff', '--cached', '-M', '-U0', '--no-color', '--no-ext-diff', baseSha]);
+  const patch = await git(worktree, [
+    'diff',
+    '--cached',
+    '-M',
+    '-U0',
+    '--inter-hunk-context=0',
+    '--no-color',
+    '--no-ext-diff',
+    baseSha,
+  ]);
   const files: ChangedFile[] = [];
   let current: ChangedFile | undefined;
   let addedHunk: string[] | undefined;
@@ -32,7 +41,7 @@ export async function readDiff(worktree: string, baseSha: string): Promise<Chang
       removedHunk = undefined;
     } else if (!current || line.startsWith('+++ ') || line.startsWith('--- ')) {
       if (current && line === '+++ /dev/null') current.oldPath = current.path;
-    } else if (line.startsWith('@@ ')) {
+    } else if (line.startsWith('@@ ') || line.startsWith(' ')) {
       addedHunk = undefined;
       removedHunk = undefined;
     } else if (line.startsWith('+')) {

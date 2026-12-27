@@ -27,13 +27,35 @@ type HunkRef = {
   line: number;
 };
 
+type MoveRun = {
+  removedLines: readonly string[];
+  removedUsed: boolean[];
+  removedStart: number;
+  addedUsed: boolean[];
+  addedStart: number;
+  len: number;
+};
+
 function pairKey(a: string, b: string): string {
   return `${a}\0${b}`;
 }
 
+function hasWordLines(lines: readonly string[], start: number, len: number): boolean {
+  let count = 0;
+  for (let i = 0; i < len; i++) {
+    const line = lines[start + i];
+    if (line !== undefined && WORD_LINE.test(line)) {
+      count++;
+      if (count >= 2) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Counts lines moved verbatim across files in contiguous runs of at least two
- * substantive lines, so splitting a file costs only the lines that changed.
+ * substantive lines, assigning longest moves first so shorter overlaps never
+ * steal a longer move's destination.
  */
 function movedLines(diff: ChangedFile[]): number {
   if (diff.length < 2) return 0;
@@ -56,44 +78,99 @@ function movedLines(diff: ChangedFile[]): number {
     }
   }
 
-  let matched = 0;
+  let candidates: MoveRun[] = [];
   for (const [fileIdx, file] of diff.entries()) {
     for (const removed of file.removedHunks) {
-      let pos = 0;
-      while (pos + 1 < removed.length) {
+      const removedUsed = Array.from({ length: removed.length }, () => false);
+      for (let pos = 0; pos + 1 < removed.length; pos++) {
         const first = removed[pos];
         const second = removed[pos + 1];
-        const refs = first !== undefined && second !== undefined ? addedIndex.get(pairKey(first, second)) : undefined;
-        if (!refs) {
-          pos++;
-          continue;
-        }
-        let bestRef: HunkRef | undefined;
-        let bestLen = 0;
+        if (first === undefined || second === undefined) continue;
+        const refs = addedIndex.get(pairKey(first, second));
+        if (!refs) continue;
         for (const ref of refs) {
-          if (ref.file === fileIdx || ref.used[ref.line] || ref.used[ref.line + 1]) continue;
+          if (ref.file === fileIdx) continue;
+          if (pos > 0 && ref.line > 0 && removed[pos - 1] === ref.lines[ref.line - 1]) {
+            const prev = removed[pos - 1];
+            if ((prev !== undefined && WORD_LINE.test(prev)) || WORD_LINE.test(first)) continue;
+          }
+          let removedStart = pos;
+          let addedStart = ref.line;
+          while (removedStart > 0 && addedStart > 0 && removed[removedStart - 1] === ref.lines[addedStart - 1]) {
+            removedStart--;
+            addedStart--;
+          }
           let len = 0;
-          let wordLines = 0;
-          while (pos + len < removed.length && ref.line + len < ref.lines.length && !ref.used[ref.line + len]) {
-            const removedLine = removed[pos + len];
-            if (removedLine === undefined || removedLine !== ref.lines[ref.line + len]) break;
-            if (WORD_LINE.test(removedLine)) wordLines++;
+          while (
+            removedStart + len < removed.length &&
+            addedStart + len < ref.lines.length &&
+            removed[removedStart + len] === ref.lines[addedStart + len]
+          ) {
             len++;
           }
-          if (len >= 2 && wordLines >= 2 && len > bestLen) {
-            bestLen = len;
-            bestRef = ref;
+          if (len >= 2 && hasWordLines(removed, removedStart, len)) {
+            candidates.push({
+              removedLines: removed,
+              removedUsed,
+              removedStart,
+              addedUsed: ref.used,
+              addedStart,
+              len,
+            });
           }
-        }
-        if (bestRef) {
-          for (let k = 0; k < bestLen; k++) bestRef.used[bestRef.line + k] = true;
-          matched += bestLen;
-          pos += bestLen;
-        } else {
-          pos++;
         }
       }
     }
+  }
+
+  let matched = 0;
+  while (candidates.length > 0) {
+    candidates.sort((a, b) => b.len - a.len);
+    const residual: MoveRun[] = [];
+    for (const run of candidates) {
+      let allFree = true;
+      for (let k = 0; k < run.len; k++) {
+        if (run.removedUsed[run.removedStart + k] || run.addedUsed[run.addedStart + k]) {
+          allFree = false;
+          break;
+        }
+      }
+      if (allFree) {
+        for (let k = 0; k < run.len; k++) {
+          run.removedUsed[run.removedStart + k] = true;
+          run.addedUsed[run.addedStart + k] = true;
+        }
+        matched += run.len;
+        continue;
+      }
+      let offset = 0;
+      while (offset < run.len) {
+        if (run.removedUsed[run.removedStart + offset] || run.addedUsed[run.addedStart + offset]) {
+          offset++;
+          continue;
+        }
+        let subLen = 0;
+        while (
+          offset + subLen < run.len &&
+          !run.removedUsed[run.removedStart + offset + subLen] &&
+          !run.addedUsed[run.addedStart + offset + subLen]
+        ) {
+          subLen++;
+        }
+        if (subLen >= 2 && hasWordLines(run.removedLines, run.removedStart + offset, subLen)) {
+          residual.push({
+            removedLines: run.removedLines,
+            removedUsed: run.removedUsed,
+            removedStart: run.removedStart + offset,
+            addedUsed: run.addedUsed,
+            addedStart: run.addedStart + offset,
+            len: subLen,
+          });
+        }
+        offset += subLen;
+      }
+    }
+    candidates = residual;
   }
   return matched;
 }
