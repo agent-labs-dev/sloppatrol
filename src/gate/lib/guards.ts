@@ -179,6 +179,33 @@ function paths(file: ChangedFile): string[] {
   return file.oldPath && file.oldPath !== file.path ? [file.oldPath, file.path] : [file.path];
 }
 
+export type PathGuardRules = Pick<GuardRules, 'side' | 'tests' | 'ignore' | 'uncheckedTests'>;
+
+/**
+ * Checks whether one repository-relative path may be changed (edited, added,
+ * or deleted) under the refactor's side and frozen-file rules.
+ */
+export function checkPathGuards(path: string, rules: PathGuardRules): GuardFinding[] {
+  const findings: GuardFinding[] = [];
+  const other = rules.side === 'source' ? 'test' : 'source';
+  const isTest = matchesAny(path, rules.tests);
+  if ((rules.side === 'source') === isTest)
+    findings.push({
+      guard: 'one-side',
+      file: path,
+      detail: `A ${rules.side} refactor may not change a ${other} file.`,
+    });
+  if (isTest && matchesAny(path, rules.uncheckedTests))
+    findings.push({
+      guard: 'unchecked',
+      file: path,
+      detail: 'No check runs this test file, so nothing proves the change.',
+    });
+  if (matchesAny(path, FROZEN) || matchesAny(path, rules.ignore))
+    findings.push({ guard: 'frozen', file: path, detail: 'This file is frozen: no refactor may change it.' });
+  return findings;
+}
+
 /**
  * The rules on the diff itself (ADR 0002). Each finding rejects the
  * refactor; no agent can overrule one.
@@ -186,24 +213,9 @@ function paths(file: ChangedFile): string[] {
 export function checkGuards(diff: ChangedFile[], rules: GuardRules): GuardFinding[] {
   if (diff.length === 0) return [{ guard: 'empty', detail: 'The refactor changed nothing.' }];
   const findings: GuardFinding[] = [];
-  const other = rules.side === 'source' ? 'test' : 'source';
   for (const file of diff) {
     for (const path of paths(file)) {
-      const isTest = matchesAny(path, rules.tests);
-      if ((rules.side === 'source') === isTest)
-        findings.push({
-          guard: 'one-side',
-          file: path,
-          detail: `A ${rules.side} refactor may not change a ${other} file.`,
-        });
-      if (isTest && matchesAny(path, rules.uncheckedTests))
-        findings.push({
-          guard: 'unchecked',
-          file: path,
-          detail: 'No check runs this test file, so nothing proves the change.',
-        });
-      if (matchesAny(path, FROZEN) || matchesAny(path, rules.ignore))
-        findings.push({ guard: 'frozen', file: path, detail: 'This file is frozen: no refactor may change it.' });
+      findings.push(...checkPathGuards(path, rules));
     }
   }
   // Counted over the whole diff: a suppression that moves with its code to a

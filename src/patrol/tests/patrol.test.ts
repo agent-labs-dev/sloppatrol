@@ -734,4 +734,93 @@ patrol: { pull: main }
     expect(scorecard.coverage).toMatchObject({ files: 3, totalFiles: 3 });
     expect(await deps.store.listCheckRuns()).toEqual([]);
   });
+
+  it('lets a split refactor delete the old tracked file so the size guard counts moved lines', async () => {
+    const { repo, deps } = await setUp(false);
+    const partA = [
+      ...Array.from({ length: 28 }, (_, i) => `const formatPad${i} = ${i};`),
+      'export function formatItemLine(item) {',
+      "  return `${item.name} x${item.qty}` + (formatPad0 === 0 ? '' : '');",
+      '}',
+      '',
+    ].join('\n');
+    const partB = [
+      ...Array.from({ length: 28 }, (_, i) => `const lineWeight${i} = ${i};`),
+      'export function lineSubtotal(item) {',
+      '  return item.price * item.qty + lineWeight0;',
+      '}',
+      '',
+    ].join('\n');
+    writeFileSync(join(repo, 'src/catalog.js'), `${partA}\n${partB}`);
+    writeFileSync(
+      join(repo, 'src/price.js'),
+      `import { formatItemLine, lineSubtotal } from './catalog.js';
+
+export function total(items) {
+  let sum = 0;
+  for (const item of items) {
+    sum = sum + lineSubtotal(item);
+  }
+  return Math.round(sum * 100) / 100;
+}
+
+export function receipt(items) {
+  const lines = items.map((item) => formatItemLine(item));
+  return lines.join('\\n') + '\\nTotal: ' + total(items);
+}
+`,
+    );
+    const cfgPath = join(repo, '.sloppatrol/sloppatrol.yml');
+    writeFileSync(cfgPath, `${readFileSync(cfgPath, 'utf8')}guards: { maxLines: 20 }\n`);
+    gitIn(repo, 'add', '-A');
+    gitIn(repo, 'commit', '-q', '-m', 'add catalog module');
+
+    const loaded = await loadConfig(repo);
+    await deps.store.saveOpportunity(
+      opportunity({
+        kind: 'split-module',
+        title: 'Split catalog into formatting and pricing modules',
+        files: ['src/catalog.js'],
+        metrics: ['modularity'],
+      }),
+    );
+    script('refactorer', [
+      { tool: 'write_file', input: { path: 'src/catalog-format.js', content: partA } },
+      { tool: 'write_file', input: { path: 'src/catalog-discount.js', content: partB } },
+      {
+        edit: {
+          file: 'src/price.js',
+          from: "import { formatItemLine, lineSubtotal } from './catalog.js';",
+          to: "import { formatItemLine } from './catalog-format.js';\nimport { lineSubtotal } from './catalog-discount.js';",
+        },
+      },
+      { tool: 'check_guards' },
+      { tool: 'delete_file', input: { path: 'src/catalog.js' } },
+      { tool: 'check_guards' },
+      { tool: 'run_checks' },
+      { tool: 'finish', input: { summary: 'Split catalog.js into catalog-format.js and catalog-discount.js.' } },
+    ]);
+    script('assessor', [
+      { assess: [{ contains: './catalog-format.js', score: 3 }, { score: 2 }] },
+      { tool: 'finish', input: { summary: 'Scored.' } },
+    ]);
+    script('reviewer', approve);
+
+    const refactor = await refactorNow(loaded, deps);
+
+    expect(refactor.status, refactor.reason).toBe('verified');
+    expect(refactor.verdict?.guards).toEqual([]);
+    expect((refactor.diffStat?.added ?? 0) + (refactor.diffStat?.removed ?? 0)).toBeGreaterThan(20);
+    expect(existsSync(join(refactor.worktree!, 'src/catalog.js'))).toBe(false);
+    expect(gitIn(refactor.worktree!, 'ls-files', 'src/catalog.js')).toBe('');
+    expect(gitIn(refactor.worktree!, 'show', 'HEAD:src/catalog-format.js')).toBe(partA.trim());
+    expect(gitIn(refactor.worktree!, 'show', 'HEAD:src/catalog-discount.js')).toBe(partB.trim());
+
+    const allEvents = (await Promise.all((await deps.store.sessions()).map((id) => deps.store.events(id)))).flat();
+    const guardOutputs = allEvents
+      .filter((e) => e.role === 'refactorer' && e.kind === 'tool-result' && e.tool === 'check_guards')
+      .map((e) => e.output ?? '');
+    expect(guardOutputs[0]).toContain('the limit is 20.');
+    expect(guardOutputs[1]).toContain('No finding.');
+  });
 });
