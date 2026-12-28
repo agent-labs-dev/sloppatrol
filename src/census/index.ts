@@ -24,6 +24,8 @@ export type Census = {
   guardrails: Guardrail[];
   sourceFiles: number;
   testFiles: number;
+  /** Line count per measured source and test file in scope. */
+  fileLines: ReadonlyMap<string, number>;
   largest: FileSize[];
   mocks: MockUse[];
   /** Source files with lint or type suppressions, the most first. */

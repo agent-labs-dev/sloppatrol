@@ -41,14 +41,23 @@ export async function measureFiles(
   root: string,
   sources: string[],
   tests: string[],
-): Promise<{ largest: FileSize[]; mocks: MockUse[]; suppressions: LineCount[]; comments: LineCount[] }> {
+): Promise<{
+  fileLines: Map<string, number>;
+  largest: FileSize[];
+  mocks: MockUse[];
+  suppressions: LineCount[];
+  comments: LineCount[];
+}> {
+  const fileLines = new Map<string, number>();
   const sizes: FileSize[] = [];
   const suppressions: LineCount[] = [];
   const comments: LineCount[] = [];
   for (const path of sources) {
     const body = await readCapped(root, path);
     if (body === undefined) continue;
-    sizes.push({ path, lines: body.split('\n').length });
+    const lines = body.split('\n').length;
+    fileLines.set(path, lines);
+    sizes.push({ path, lines });
     const signals = measure(body);
     if (signals.suppressions) suppressions.push({ path, count: signals.suppressions });
     if (signals.commentLines) comments.push({ path, count: signals.commentLines });
@@ -56,12 +65,14 @@ export async function measureFiles(
   const mocks: MockUse[] = [];
   for (const path of tests) {
     const body = await readCapped(root, path);
+    if (body !== undefined) fileLines.set(path, body.split('\n').length);
     const hits = body?.match(MOCK);
     if (!body || !hits) continue;
     const line = body.split('\n').find((l) => new RegExp(MOCK.source).test(l)) ?? '';
     mocks.push({ path, count: hits.length, sample: line.trim().slice(0, 160) });
   }
   return {
+    fileLines,
     largest: sizes.sort((a, b) => b.lines - a.lines).slice(0, 25),
     mocks: mocks.sort((a, b) => b.count - a.count).slice(0, 25),
     suppressions: suppressions.sort((a, b) => b.count - a.count).slice(0, 25),

@@ -134,6 +134,11 @@ export const configSchema = z
             ...limits,
             enabled: z.boolean().default(true),
             maxPerCycle: z.number().int().positive().default(1),
+            /**
+             * Extra opportunities to try in a cycle when an earlier attempt is
+             * rejected or fails before `timeoutMinutes` elapses. 0 disables fallback.
+             */
+            maxFallbacksPerCycle: z.number().int().nonnegative().default(1),
             /** Attempts per opportunity before it is exhausted. */
             maxAttempts: z.number().int().positive().default(2),
             /** Times one attempt may run the checks with run_checks. The gate runs them again on the commit. */

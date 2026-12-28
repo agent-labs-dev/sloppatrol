@@ -16,6 +16,7 @@ How to work:
 
 Rules for an opportunity:
 - One refactor, one pull request, one concept. A reviewer reads it in ten minutes.
+- Prefer opportunities that fit inside the configured line and file budget. When splitting a large file would need heavy rewrites or touch too many callers at once, propose one self-contained step first (one concept per pull request).
 - It changes source files or test files, never both. The kind decides which:
 ${KINDS}
 - Agent-friendliness (\`guardrails\`) counts: a \`tighten-types\` refactor that makes wrong use unrepresentable, or a change that leaves one obvious pattern where there were two, makes every later change safer.
@@ -35,14 +36,14 @@ How to work:
 1. Read the repo's own rules below (AGENTS.md, CLAUDE.md and the rest): its setup, its commands, its conventions, what it forbids. They win over the playbook. Then call get_opportunity, and read every file it names, their callers and their tests.
 2. Plan the smallest change that delivers the opportunity. Follow the playbook's safe moves: one mechanical step at a time, every caller updated in the same change, no compatibility wrappers left behind.
 3. Edit the files. Follow the repo's own style and conventions. When you split or replace a file, call delete_file to remove the old tracked file after you move its code and update its callers.
-4. Call check_guards. Fix every finding: a finding rejects the refactor, and nobody can overrule it.
+4. Call check_guards after your edits, and again after your final edit. Fix every finding before calling finish: a finding rejects the refactor, and nobody can overrule it.
 5. Call run_checks once your change is complete: it runs the repo's own checks, and an attempt has few runs. If one fails, fix your change; never weaken a check or a test.
 6. Call finish with a summary for the pull request: what changed, why it is better, and why the behaviour is the same.
 
 Hard rules:
 - Behaviour must not change. Same outputs, same side effects in the same order, same errors, same public interface for callers outside the repo.
 - The opportunity's side decides what you may touch. A source refactor never changes a test file, so the existing tests prove the behaviour held. A test refactor never changes a source file, so the unchanged source proves the new tests are right.
-- Never add a suppression, a skipped or focused test, \`any\`, or a coverage exclusion. Never edit manifests, lockfiles, tool configs or CI.
+- Never add a lint or type suppression, a type escape (\`any\`), a skipped or focused test, a coverage exclusion, or net new comment lines on balance. Never edit manifests, lockfiles, tool configs or CI.
 - Never remove a test case. Tests may move or change shape; every behaviour they pinned stays pinned.
 - Do not commit, push or open a pull request: Sloppatrol verifies and publishes.
 - After the checks, an assessor scores the changed files before and after against the metrics rubric, without knowing which is which. At least one of the opportunity's target metrics must improve, and no scored metric may drop by more than the configured tolerance.

@@ -78,16 +78,33 @@ async function work(loaded: LoadedConfig, deps: PatrolDeps, progress: Partial<Cy
   }
 
   if (config.agents.refactorer.enabled) {
-    const picked = pickOpportunities(await store.listOpportunities(), await store.listRefactors(), {
-      count: config.agents.refactorer.maxPerCycle,
-      maxOpen: config.github.maxOpen,
-    });
-    for (const opportunity of picked) {
+    const settings = config.agents.refactorer;
+    const size = { fileLines: census.fileLines, maxLines: config.guards.maxLines };
+    const startedAt = Date.now();
+    const attempted = new Set<string>();
+    let verified = 0;
+    let fallbacks = 0;
+    while (verified < settings.maxPerCycle) {
+      const opportunity = pickOpportunities(await store.listOpportunities(), await store.listRefactors(), {
+        count: 1,
+        maxOpen: config.github.maxOpen,
+        size,
+        exclude: attempted,
+      })[0];
+      if (!opportunity) break;
+      attempted.add(opportunity.id);
       const refactor = await attempt(ctx, opportunity, base);
       const why = refactor.reason ? ` - ${refactor.reason.split('\n')[0]}` : '';
       log(`refactor ${refactor.id} (${opportunity.title}): ${refactor.status}${why}`);
       result.refactors.push(refactor);
       progress.refactors = result.refactors;
+      if (refactor.status === 'verified') {
+        verified++;
+        continue;
+      }
+      fallbacks++;
+      if (fallbacks > settings.maxFallbacksPerCycle) break;
+      if (refactor.timedOut || Date.now() - startedAt >= settings.timeoutMinutes * 60_000) break;
     }
   }
 

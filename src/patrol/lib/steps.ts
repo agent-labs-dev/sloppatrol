@@ -41,6 +41,7 @@ export function refactorNow(loaded: LoadedConfig, deps: PatrolDeps, id?: string)
     const base = await readyBase(loaded, deps);
     await retireInvalid(loaded, deps, await listFiles(base.dir));
     const all = await deps.store.listOpportunities();
+    const { ctx, census } = await roleContext(loaded, deps, base);
     let opportunity: Opportunity | undefined;
     if (id) {
       opportunity = all.find((o) => o.id === id);
@@ -53,10 +54,13 @@ export function refactorNow(loaded: LoadedConfig, deps: PatrolDeps, id?: string)
       // A manual step does not wait for open pull requests, but it never takes an
       // opportunity whose files a verified refactor already changes.
       const refactors = await deps.store.listRefactors();
-      opportunity = pickOpportunities(all, refactors, { count: 1, maxOpen: Number.POSITIVE_INFINITY })[0];
+      opportunity = pickOpportunities(all, refactors, {
+        count: 1,
+        maxOpen: Number.POSITIVE_INFINITY,
+        size: { fileLines: census.fileLines, maxLines: loaded.config.guards.maxLines },
+      })[0];
       if (!opportunity) throw new Error('No open opportunity. Run `sloppatrol survey` first.');
     }
-    const { ctx } = await roleContext(loaded, deps, base);
     return attempt(ctx, opportunity, base);
   });
 }
