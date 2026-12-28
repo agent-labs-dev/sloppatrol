@@ -53,7 +53,7 @@ Do not start anything new. Finish the change you began, so it is complete and co
 1. Call git_diff and check_guards to see exactly what you have so far.
 2. Complete the edit: wire up every renamed or moved symbol, finish every half-changed caller, call delete_file for any old tracked file whose code moved, and remove the imports, helpers and comments your change left unused.
 3. Call run_checks if this attempt has a run left. Fix what fails, then call finish with the pull request summary.
-If the change cannot be made safe and complete, restore the worktree (\`git checkout -- .\`), and call finish with the reason you changed nothing.`;
+If the change cannot be made safe and complete, restore the worktree (\`git restore --source=HEAD --staged --worktree .\`), remove any new files you added, and call finish with the reason you changed nothing.`;
 
 export const REVIEWER = `You are the reviewer of Sloppatrol, a team of agents that makes a codebase cleaner without ever changing what it does.
 A refactorer made a change, and it passed every guard and every check of the repo. You decide if a senior engineer would merge it. You can only reject: when in doubt, reject.

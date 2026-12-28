@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -53,6 +53,7 @@ describe('refactorer delete_file tool', () => {
       mkdirSync(dirname(join(root, path)), { recursive: true });
       writeFileSync(join(root, path), content);
     };
+    write(repo, '.gitignore', '.sloppatrol/runs/\n');
     write(repo, 'package.json', '{ "name": "shop", "type": "module" }\n');
     write(repo, 'pnpm-lock.yaml', 'lockfileVersion: 9.0\n');
     write(repo, 'tsconfig.json', '{}\n');
@@ -124,6 +125,57 @@ ${extraConfig}`,
     expect(results).toEqual([{ path: 'src/old.js', text: 'Deleted src/old.js.', isError: undefined }]);
     expect(existsSync(join(setup.repo, 'src/old.js'))).toBe(false);
     expect(gitIn(setup.repo, 'ls-files', 'src/old.js')).toBe('');
+  });
+
+  it('restores a deleted file to an empty diff with the completion prompt command', async () => {
+    const setup = await setUp({ 'src/old.js': 'export const old = 1;\n', 'test/old.test.js': 'export {};\n' });
+    let completionPrompt = '';
+    let diffAfterRestore = '';
+    let pass = 0;
+    const ctx: RoleContext = {
+      loaded: setup.loaded,
+      store: setup.store,
+      runtimeFor: () => ({
+        label: 'fake',
+        async run(task) {
+          pass++;
+          const del = task.tools.find((t) => t.name === 'delete_file');
+          const diff = task.tools.find((t) => t.name === 'git_diff');
+          if (!del || !diff) throw new Error('refactorer tools missing');
+          if (pass === 1) {
+            const res = await del.run({ path: 'src/old.js' });
+            expect(res.isError).toBeUndefined();
+            await diff.run({});
+            return { stop: 'timeout', steps: 2, costUsd: 0, summary: 'timed out', finished: false };
+          }
+          completionPrompt = task.prompt;
+          const command = /`(git restore [^`]+)`/.exec(completionPrompt)?.[1];
+          if (!command) throw new Error('restore command missing from completion prompt');
+          const [, ...args] = command.split(' ');
+          gitIn(setup.repo, ...args);
+          diffAfterRestore = (await diff.run({})).text;
+          return { stop: 'done', steps: 1, costUsd: 0, summary: 'reverted', finished: true };
+        },
+      }),
+      playbook: '',
+      rules: async () => ({ sources: [], text: '' }),
+      log: () => {},
+    };
+
+    await refactor(ctx, {
+      opportunity: opportunity('source'),
+      worktree: setup.repo,
+      baseSha: setup.baseSha,
+      refactorId: 'ref-restore',
+      branch: 'sloppatrol/test-restore',
+    });
+
+    expect(completionPrompt).toContain('`git restore --source=HEAD --staged --worktree .`');
+    expect(completionPrompt).toContain('remove any new files you added');
+    expect(existsSync(join(setup.repo, 'src/old.js'))).toBe(true);
+    expect(readFileSync(join(setup.repo, 'src/old.js'), 'utf8')).toBe('export const old = 1;\n');
+    expect(diffAfterRestore).toBe('No change yet.');
+    expect(gitIn(setup.repo, 'status', '--porcelain')).toBe('');
   });
 
   it('obeys the one-side and uncheckedTests rules for both source and tests refactors', async () => {
