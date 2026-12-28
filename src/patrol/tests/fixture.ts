@@ -75,6 +75,7 @@ patrol: { pull: main }
 }
 
 export function script(role: 'surveyor' | 'refactorer' | 'assessor' | 'reviewer', steps: unknown[]): void {
+  delete process.env[`FAKE_AGENT_${role.toUpperCase()}_QUEUE`];
   process.env[`FAKE_AGENT_${role.toUpperCase()}`] = JSON.stringify(steps);
 }
 

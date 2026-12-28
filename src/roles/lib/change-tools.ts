@@ -5,6 +5,7 @@ import type { CheckRun, Mutation, Opportunity } from '../../domain/index.js';
 import { guardRulesFor, inspectChange, runRecordedChecks } from '../../gate/index.js';
 import { matchesAny } from '../../globs/index.js';
 import type { RoleContext } from './context.js';
+import { deleteWorktreeFile } from './delete-file.js';
 
 /**
  * How long one run_checks call waits. Agent CLIs give up on a tool call
@@ -81,6 +82,16 @@ export function changeTools(ctx: RoleContext, work: Work) {
     },
   );
 
+  const deleteFileTool = tool(
+    'delete_file',
+    'Delete a tracked file inside your worktree after moving its code or retiring it. Obeys the side and frozen-file guards.',
+    {
+      path: { type: 'string', description: 'Path relative to the repository root.' },
+    },
+    ['path'],
+    async (raw) => deleteWorktreeFile(worktree, str(raw, 'path'), rules),
+  );
+
   const mutationTool = tool(
     'set_mutation',
     'Name one small edit to a source file that your tests must catch: the gate applies it and requires a red test run. Pick a real bug the tests pin, e.g. `>` to `>=` on a boundary.',
@@ -103,7 +114,7 @@ export function changeTools(ctx: RoleContext, work: Work) {
   );
 
   return {
-    tools: [guardsTool, checksTool, ...(work.opportunity.side === 'tests' ? [mutationTool] : [])],
+    tools: [guardsTool, checksTool, deleteFileTool, ...(work.opportunity.side === 'tests' ? [mutationTool] : [])],
     mutation: () => mutation,
     /** A run the agent stopped waiting for still uses the worktree: wait for it. */
     settle: async () => {

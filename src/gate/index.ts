@@ -3,12 +3,13 @@ import type { GateVerdict, GuardFinding, Side } from '../domain/index.js';
 import { checkBudgets, measureSizes } from './lib/budgets.js';
 import { runCommand } from './lib/checks.js';
 import { readDiff } from './lib/diff.js';
-import { checkGuards, diffStat, type GuardRules } from './lib/guards.js';
+import { checkGuards, checkPathGuards, diffStat, type GuardRules, type PathGuardRules } from './lib/guards.js';
 
 export { checksKey, runRecordedChecks } from './lib/recorded.js';
 export { codeUnchanged } from './lib/same-code.js';
 export { testsPassed } from './lib/test-count.js';
-export type { GuardRules };
+export type { GuardRules, PathGuardRules };
+export { checkPathGuards };
 
 export type Inspection = {
   findings: GuardFinding[];
