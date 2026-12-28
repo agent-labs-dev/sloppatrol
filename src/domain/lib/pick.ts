@@ -3,8 +3,32 @@ import type { Refactor } from './refactor.js';
 
 const RANK: Record<Strength, number> = { strong: 0, 'worth-exploring': 1, speculative: 2 };
 
+type PickSize = {
+  fileLines: ReadonlyMap<string, number>;
+  maxLines: number;
+};
+
+function scopeLines(opportunity: Opportunity, size?: PickSize): number {
+  if (!size) return 0;
+  return opportunity.files.reduce((sum, file) => sum + (size.fileLines.get(file) ?? 0), 0);
+}
+
 /**
- * The next opportunities to attempt: strongest first, then the least tried.
+ * Smaller in-budget opportunities go ahead of oversized whole-file splits so
+ * one large split never starves focused refactors; speculative work stays last.
+ */
+function tierOf(opportunity: Opportunity, size?: PickSize): number {
+  if (opportunity.strength === 'speculative') return 4;
+  const largeSplit = Boolean(
+    size && opportunity.kind === 'split-module' && scopeLines(opportunity, size) > size.maxLines,
+  );
+  return RANK[opportunity.strength] + (largeSplit ? 2 : 0);
+}
+
+/**
+ * The next opportunities to attempt: strongest in-budget work first, oversized
+ * splits after smaller strong/worth-exploring work, then least tried, smallest
+ * touched files, fewest files, and id.
  * None while `maxOpen` pull requests wait for a person, and none that touch
  * a file an open pull request changes, so two pull requests never conflict.
  * A source file that waiting characterization tests cover waits too.
@@ -12,7 +36,7 @@ const RANK: Record<Strength, number> = { strong: 0, 'worth-exploring': 1, specul
 export function pickOpportunities(
   opportunities: Opportunity[],
   refactors: Refactor[],
-  limits: { count: number; maxOpen: number },
+  limits: { count: number; maxOpen: number; size?: PickSize },
 ): Opportunity[] {
   const waiting = refactors.filter((r) => r.status === 'verified' || r.status === 'published');
   const room = Math.min(limits.count, limits.maxOpen - waiting.length);
@@ -28,6 +52,13 @@ export function pickOpportunities(
 
   return opportunities
     .filter((o) => o.status === 'open' && !o.files.some((file) => busy.has(file)))
-    .sort((a, b) => RANK[a.strength] - RANK[b.strength] || a.attempts - b.attempts || a.id.localeCompare(b.id))
+    .sort(
+      (a, b) =>
+        tierOf(a, limits.size) - tierOf(b, limits.size) ||
+        a.attempts - b.attempts ||
+        scopeLines(a, limits.size) - scopeLines(b, limits.size) ||
+        a.files.length - b.files.length ||
+        a.id.localeCompare(b.id),
+    )
     .slice(0, room);
 }

@@ -53,11 +53,13 @@ while (steps.length) {
   }
   const result = await client.callTool({ name: step.tool, arguments: step.input ?? {} });
   const text = result.content.map((part) => part.text).join('\n');
+  if (step.saveTo) writeFileSync(step.saveTo, text);
   log.push(`${step.tool}: ${result.isError ? 'ERROR ' : ''}${text.split('\n')[0]}`);
   if (result.isError && step.mustSucceed !== false) {
     console.log(JSON.stringify({ result: log.join('\n'), is_error: true, total_cost_usd: 0 }));
     process.exit(0);
   }
+  if (step.tool === 'finish') break;
 }
 await client.close();
 console.log(JSON.stringify({ result: log.join('\n'), total_cost_usd: 0.01 }));

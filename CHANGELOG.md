@@ -13,6 +13,9 @@
 
 ### Changed
 
+- The picker ranks smaller in-budget opportunities ahead of oversized `split-module` refactors (files exceeding `guards.maxLines`), and breaks ties by touched file size and file count. The surveyor prompt also carries the configured line and file budgets so large splits can be proposed in single-concept steps.
+- The refactorer prompt and `get_opportunity` include the configured guard budgets (max files, max changed lines with verbatim move netting, zero net added comment lines, no suppressions or type escapes) and all guard findings, failed check tails, and rejection reasons from prior attempts on the same opportunity.
+- When an attempt in a patrol cycle is rejected or fails before `agents.refactorer.timeoutMinutes` elapses, the cycle tries up to `agents.refactorer.maxFallbacksPerCycle` (default `1`) additional distinct opportunities before finishing.
 - The TypeScript, React and Python split moves no longer leave re-exports at the old path: the old path becomes the concept's entry, or every import moves.
 - The React page describes one data flow, adapter → service → store → hook → component, with lifecycle effects in one kit of named hooks.
 

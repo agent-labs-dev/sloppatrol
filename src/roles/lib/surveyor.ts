@@ -145,7 +145,7 @@ export async function survey(
     role: 'surveyor',
     runtime: ctx.runtimeFor(resolveRuntime(config, 'surveyor')),
     system: `${await systemPrompt(ctx, SURVEYOR, [])}\n\n---\n\n# The metrics rubric\n\n${rubricMarkdown()}`,
-    prompt: `Survey the code at ${input.sha.slice(0, 10)}. Record at most ${settings.maxPerSurvey} opportunities.${
+    prompt: `Survey the code at ${input.sha.slice(0, 10)}. Record at most ${settings.maxPerSurvey} opportunities. Size each opportunity to fit within ${config.guards.maxFiles} files and ${config.guards.maxLines} changed lines (verbatim moves across files are netted).${
       config.focus.length ? ` Look only at: ${config.focus.join(', ')}.` : ''
     }`,
     tools,

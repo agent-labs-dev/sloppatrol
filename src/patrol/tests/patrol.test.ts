@@ -823,4 +823,168 @@ export function receipt(items) {
     expect(guardOutputs[0]).toContain('the limit is 20.');
     expect(guardOutputs[1]).toContain('No finding.');
   });
+
+  it('gives the refactorer guard budgets and prior attempt rejections on retry', async () => {
+    const { repo, loaded, deps } = await setUp(false);
+    await deps.store.saveOpportunity(opportunity());
+    // Attempt 1 breaks a test (caught by run_checks) AND adds a lint suppression and comment (caught by guards).
+    script('refactorer', [
+      {
+        edit: {
+          file: 'src/price.js',
+          from: LOOP,
+          to: '  // eslint-disable-next-line\n  // extra narration\n  const sum = 0;\n',
+        },
+      },
+      { tool: 'run_checks' },
+      { tool: 'finish', input: { summary: 'Attempt 1 with suppression, comment, and failing test.' } },
+    ]);
+
+    const first = await refactorNow(loaded, deps);
+    expect(first.status).toBe('rejected');
+    expect(first.verdict?.guards.length).toBeGreaterThanOrEqual(2);
+
+    // Attempt 2 inspects get_opportunity and then makes a clean edit.
+    const briefFile = join(repo, '.sloppatrol/runs/retry-brief.txt');
+    script('refactorer', [
+      { tool: 'get_opportunity', saveTo: briefFile },
+      { edit: { file: 'src/price.js', from: LOOP, to: REDUCE } },
+      { tool: 'finish', input: { summary: 'Attempt 2 without suppression or comments.' } },
+    ]);
+    script('assessor', reduceIsBetter);
+    script('reviewer', approve);
+
+    const second = await refactorNow(loaded, deps);
+    expect(second.status).toBe('verified');
+
+    const brief = readFileSync(briefFile, 'utf8');
+    expect(brief).toContain('## Guard limits');
+    expect(brief).toContain('Zero net added comment lines');
+    expect(brief).toContain('## Previous attempts failed');
+    expect(brief).toContain('Adds a lint suppression.');
+    expect(brief).toContain('comment line(s) on balance');
+    expect(brief).toContain('Failed checks:');
+    expect(brief).toContain('`test`');
+  });
+
+  it('falls back to a second distinct opportunity in a cycle when the first attempt is rejected early', async () => {
+    const { repo, loaded, deps, github } = await setUp();
+    writeFileSync(
+      join(repo, 'src/tax.js'),
+      'export function tax(amount) {\n  let rate = 0.2;\n  return Math.round(amount * rate * 100) / 100;\n}\n',
+    );
+    writeFileSync(
+      join(repo, 'test/tax.test.js'),
+      "import assert from 'node:assert/strict';\nimport { test } from 'node:test';\nimport { tax } from '../src/tax.js';\ntest('tax is 20%', () => { assert.equal(tax(10), 2); });\n",
+    );
+    gitIn(repo, 'add', '-A');
+    gitIn(repo, 'commit', '-q', '-m', 'add tax');
+
+    const taxOpp = opportunity({
+      id: '20260101T000001-tax1',
+      fingerprint: fingerprintOf('simplify', ['src/tax.js']),
+      title: 'Inline tax rate constant',
+      files: ['src/tax.js'],
+      strength: 'strong',
+    });
+    const priceOpp = opportunity({
+      id: '20260101T000002-prc2',
+      fingerprint: fingerprintOf('simplify', ['src/price.js']),
+      title: 'Compute the total with reduce',
+      files: ['src/price.js'],
+      strength: 'strong',
+    });
+    await deps.store.saveOpportunity(taxOpp);
+    await deps.store.saveOpportunity(priceOpp);
+    // Prevent surveyor from adding extra opportunities.
+    await deps.store.savePatrolState({
+      ...(await deps.store.patrolState()),
+      surveyedSha: gitIn(repo, 'rev-parse', 'HEAD'),
+    });
+
+    // Session 1 (smaller tax.js) adds a suppression and is rejected.
+    // Session 2 (fallback to price.js) succeeds cleanly.
+    scriptQueue('refactorer', [
+      {
+        edit: {
+          file: 'src/tax.js',
+          from: '  let rate = 0.2;\n',
+          to: '  // eslint-disable-next-line\n  const rate = 0.2;\n',
+        },
+      },
+      { tool: 'finish', input: { summary: 'Rejected attempt on tax.' } },
+      { edit: { file: 'src/price.js', from: LOOP, to: REDUCE } },
+      { tool: 'finish', input: { summary: 'total() uses reduce.' } },
+    ]);
+    script('assessor', reduceIsBetter);
+    script('reviewer', approve);
+
+    const result = await cycle(loaded, deps);
+
+    expect(result.refactors.map((r) => [r.opportunityId, r.status])).toEqual([
+      [taxOpp.id, 'rejected'],
+      [priceOpp.id, 'verified'],
+    ]);
+    expect(result.published).toEqual(['https://github.com/fake/repo/pull/1']);
+    expect(github.pullRequests).toHaveLength(1);
+    expect(github.pullRequests[0]?.title).toBe('refactor: Compute the total with reduce');
+  });
+
+  it('does not run a fallback attempt when maxFallbacksPerCycle is 0', async () => {
+    const { repo, deps } = await setUp();
+    writeFileSync(
+      join(repo, 'src/tax.js'),
+      'export function tax(amount) {\n  let rate = 0.2;\n  return Math.round(amount * rate * 100) / 100;\n}\n',
+    );
+    writeFileSync(
+      join(repo, 'test/tax.test.js'),
+      "import assert from 'node:assert/strict';\nimport { test } from 'node:test';\nimport { tax } from '../src/tax.js';\ntest('tax is 20%', () => { assert.equal(tax(10), 2); });\n",
+    );
+    writeFileSync(
+      join(repo, '.sloppatrol/sloppatrol.yml'),
+      read(repo, '.sloppatrol/sloppatrol.yml').replace(
+        /(refactorer: \{.*), timeoutMinutes: 2 \}/,
+        '$1, timeoutMinutes: 2, maxFallbacksPerCycle: 0 }',
+      ),
+    );
+    gitIn(repo, 'add', '-A');
+    gitIn(repo, 'commit', '-q', '-m', 'disable fallback');
+
+    const taxOpp = opportunity({
+      id: '20260101T000001-tax1',
+      fingerprint: fingerprintOf('simplify', ['src/tax.js']),
+      title: 'Inline tax rate constant',
+      files: ['src/tax.js'],
+      strength: 'strong',
+    });
+    const priceOpp = opportunity({
+      id: '20260101T000002-prc2',
+      fingerprint: fingerprintOf('simplify', ['src/price.js']),
+      title: 'Compute the total with reduce',
+      files: ['src/price.js'],
+      strength: 'strong',
+    });
+    await deps.store.saveOpportunity(taxOpp);
+    await deps.store.saveOpportunity(priceOpp);
+    await deps.store.savePatrolState({
+      ...(await deps.store.patrolState()),
+      surveyedSha: gitIn(repo, 'rev-parse', 'HEAD'),
+    });
+
+    script('refactorer', [
+      {
+        edit: {
+          file: 'src/tax.js',
+          from: '  let rate = 0.2;\n',
+          to: '  // eslint-disable-next-line\n  const rate = 0.2;\n',
+        },
+      },
+      { tool: 'finish', input: { summary: 'Rejected attempt on tax.' } },
+    ]);
+
+    const result = await cycle(await loadConfig(repo), deps);
+
+    expect(result.refactors.map((r) => [r.opportunityId, r.status])).toEqual([[taxOpp.id, 'rejected']]);
+    expect(result.published).toEqual([]);
+  });
 });

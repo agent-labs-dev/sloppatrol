@@ -19,7 +19,7 @@ mutation: { sourceBugs: 2 }                 # bugs planted on lines a source ref
 metrics: { enabled: true, panel: 100, tolerance: 0.5, judges: 3, parallel: 3 }   # panel: files newly scored per cycle; parallel: assessor sessions at once
 agents:
   surveyor: { minBacklog: 3, maxPerSurvey: 8 }
-  refactorer: { maxPerCycle: 1, maxAttempts: 2, timeoutMinutes: 45, cleanupTimeoutMinutes: 15 }
+  refactorer: { maxPerCycle: 1, maxFallbacksPerCycle: 1, maxAttempts: 2, timeoutMinutes: 45, cleanupTimeoutMinutes: 15 }
   reviewer: { enabled: true }
 github: { enabled: true, draft: false, maxOpen: 3, labels: [sloppatrol] }
 patrol: { intervalMinutes: 60, pull: origin/main }
@@ -36,7 +36,7 @@ The defaults keep the patrol light, so it can stay on next to your own work on a
 ```yaml
 metrics: { panel: 100, judges: 3, parallel: 3 } # 100 new files scored per cycle; three assessor sessions at once
 agents:
-  refactorer: { maxPerCycle: 1, maxCheckRuns: 1 } # one refactor per cycle; it runs your checks once before the gate
+  refactorer: { maxPerCycle: 1, maxFallbacksPerCycle: 1, maxCheckRuns: 1 } # one verified refactor per cycle, one fallback if an early attempt fails; it runs your checks once before the gate
 patrol:
   nice: 10                # CPU niceness of Sloppatrol and everything it starts; on Linux also I/O priority best-effort 7. 0: normal
   checks: []              # the names of the checks the patrol runs, e.g. [typecheck, unit]; empty runs them all
