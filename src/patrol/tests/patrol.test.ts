@@ -987,4 +987,75 @@ export function receipt(items) {
     expect(result.refactors.map((r) => [r.opportunityId, r.status])).toEqual([[taxOpp.id, 'rejected']]);
     expect(result.published).toEqual([]);
   });
+
+  it('keeps files reserved by a verified refactor when selecting a fallback in the same cycle', async () => {
+    const { repo, loaded, deps, github } = await setUp();
+    writeFileSync(
+      join(repo, 'src/tax.js'),
+      'export function tax(amount) {\n  let rate = 0.2;\n  return Math.round(amount * rate * 100) / 100;\n}\n',
+    );
+    writeFileSync(
+      join(repo, 'test/tax.test.js'),
+      "import assert from 'node:assert/strict';\nimport { test } from 'node:test';\nimport { tax } from '../src/tax.js';\ntest('tax is 20%', () => { assert.equal(tax(10), 2); });\n",
+    );
+    gitIn(repo, 'add', '-A');
+    gitIn(repo, 'commit', '-q', '-m', 'add tax');
+
+    loaded.config.metrics.enabled = false;
+    loaded.config.mutation.sourceBugs = 0;
+    loaded.config.agents.surveyor.enabled = false;
+    loaded.config.agents.reviewer.enabled = false;
+    loaded.config.agents.refactorer.maxPerCycle = 2;
+    loaded.config.agents.refactorer.maxFallbacksPerCycle = 1;
+    loaded.config.agents.refactorer.maxAttempts = 4;
+
+    const firstOpp = opportunity({
+      id: '20260101T000001-prc1',
+      fingerprint: fingerprintOf('simplify', ['src/price.js']),
+      title: 'Compute the total with reduce',
+      files: ['src/price.js'],
+      attempts: 0,
+    });
+    const secondOpp = opportunity({
+      id: '20260101T000002-tax2',
+      fingerprint: fingerprintOf('simplify', ['src/tax.js']),
+      title: 'Inline tax rate constant',
+      files: ['src/tax.js'],
+      attempts: 1,
+    });
+    const overlappingFallback = opportunity({
+      id: '20260101T000003-prc3',
+      kind: 'dedupe',
+      fingerprint: fingerprintOf('dedupe', ['src/price.js']),
+      title: 'Dedupe price helper',
+      files: ['src/price.js'],
+      attempts: 2,
+    });
+    await deps.store.saveOpportunity(firstOpp);
+    await deps.store.saveOpportunity(secondOpp);
+    await deps.store.saveOpportunity(overlappingFallback);
+
+    scriptQueue('refactorer', [
+      { edit: { file: 'src/price.js', from: LOOP, to: REDUCE } },
+      { tool: 'finish', input: { summary: 'total() uses reduce.' } },
+      {
+        edit: {
+          file: 'src/tax.js',
+          from: '  let rate = 0.2;\n',
+          to: '  // eslint-disable-next-line\n  const rate = 0.2;\n',
+        },
+      },
+      { tool: 'finish', input: { summary: 'Rejected tax change.' } },
+      { edit: { file: 'src/price.js', from: LOOP, to: REDUCE } },
+      { tool: 'finish', input: { summary: 'Overlapping price change.' } },
+    ]);
+
+    const result = await cycle(loaded, deps);
+
+    expect(result.refactors.map((r) => [r.opportunityId, r.status])).toEqual([
+      [firstOpp.id, 'verified'],
+      [secondOpp.id, 'rejected'],
+    ]);
+    expect(github.pullRequests).toHaveLength(1);
+  });
 });

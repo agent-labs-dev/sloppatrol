@@ -53,7 +53,7 @@ function tierOf(opportunity: Opportunity, size?: PickSize): number {
 export function pickOpportunities(
   opportunities: Opportunity[],
   refactors: Refactor[],
-  limits: { count: number; maxOpen: number; size?: PickSize },
+  limits: { count: number; maxOpen: number; size?: PickSize; exclude?: ReadonlySet<string> },
 ): Opportunity[] {
   const waiting = refactors.filter((r) => r.status === 'verified' || r.status === 'published');
   const room = Math.min(limits.count, limits.maxOpen - waiting.length);
@@ -68,7 +68,7 @@ export function pickOpportunities(
   );
 
   return opportunities
-    .filter((o) => o.status === 'open' && !o.files.some((file) => busy.has(file)))
+    .filter((o) => o.status === 'open' && !limits.exclude?.has(o.id) && !o.files.some((file) => busy.has(file)))
     .sort(
       (a, b) =>
         tierOf(a, limits.size) - tierOf(b, limits.size) ||

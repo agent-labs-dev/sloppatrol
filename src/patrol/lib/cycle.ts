@@ -85,11 +85,11 @@ async function work(loaded: LoadedConfig, deps: PatrolDeps, progress: Partial<Cy
     let verified = 0;
     let fallbacks = 0;
     while (verified < settings.maxPerCycle) {
-      const candidates = (await store.listOpportunities()).filter((o) => !attempted.has(o.id));
-      const opportunity = pickOpportunities(candidates, await store.listRefactors(), {
+      const opportunity = pickOpportunities(await store.listOpportunities(), await store.listRefactors(), {
         count: 1,
         maxOpen: config.github.maxOpen,
         size,
+        exclude: attempted,
       })[0];
       if (!opportunity) break;
       attempted.add(opportunity.id);

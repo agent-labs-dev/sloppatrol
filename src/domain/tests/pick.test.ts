@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fingerprintOf, type Opportunity, pickOpportunities } from '../../domain/index.js';
+import { fingerprintOf, type Opportunity, pickOpportunities, type Refactor } from '../../domain/index.js';
 
 function opportunity(overrides: Partial<Opportunity> = {}): Opportunity {
   const kind = overrides.kind ?? 'simplify';
@@ -177,5 +177,51 @@ describe('pickOpportunities', () => {
       'Worth exploring measured file',
       'Split unmeasured file',
     ]);
+  });
+
+  it('keeps files of excluded waiting refactors busy while excluding attempted ids', () => {
+    const verified = opportunity({
+      id: '20261228T000001-aaaa',
+      title: 'Verified price refactor',
+      files: ['src/price.ts'],
+      status: 'proposed',
+    });
+    const rejected = opportunity({
+      id: '20261228T000002-bbbb',
+      title: 'Rejected tax refactor',
+      files: ['src/tax.ts'],
+      status: 'open',
+    });
+    const overlapping = opportunity({
+      id: '20261228T000003-cccc',
+      kind: 'dedupe',
+      title: 'Overlapping price refactor',
+      files: ['src/price.ts'],
+      status: 'open',
+    });
+    const disjoint = opportunity({
+      id: '20261228T000004-dddd',
+      title: 'Disjoint shipping refactor',
+      files: ['src/shipping.ts'],
+      status: 'open',
+    });
+    const waitingRefactor: Refactor = {
+      id: '20261228T000005-ref1',
+      opportunityId: verified.id,
+      status: 'verified',
+      branch: 'sloppatrol/verified-price',
+      worktree: '/tmp/wt',
+      baseSha: 'abc',
+      createdAt: '2026-12-28T00:00:00.000Z',
+      updatedAt: '2026-12-28T00:00:00.000Z',
+    };
+
+    const picked = pickOpportunities([verified, rejected, overlapping, disjoint], [waitingRefactor], {
+      count: 2,
+      maxOpen: 10,
+      exclude: new Set([verified.id, rejected.id]),
+    });
+
+    expect(picked.map((o) => o.id)).toEqual([disjoint.id]);
   });
 });
