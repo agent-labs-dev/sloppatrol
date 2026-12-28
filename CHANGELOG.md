@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-28
+
 ### Added
 
 - A `delete_file` tool for the refactorer that deletes tracked files inside its worktree under the same side, frozen-file, and symlink rules as edits, so split refactors can remove the old file without wider CLI permissions.
@@ -18,11 +20,6 @@
 - When an attempt in a patrol cycle is rejected or fails before `agents.refactorer.timeoutMinutes` elapses, the cycle tries up to `agents.refactorer.maxFallbacksPerCycle` (default `1`) additional distinct opportunities before finishing.
 - The TypeScript, React and Python split moves no longer leave re-exports at the old path: the old path becomes the concept's entry, or every import moves.
 - The React page describes one data flow, adapter → service → store → hook → component, with lifecycle effects in one kit of named hooks.
-
-### Fixed
-
-- The `maxLines` size guard nets verbatim code blocks moved across files, so splitting a large file counts only the lines that actually changed instead of double-counting every moved line.
-- A cycle fails, with git's error, when it cannot fetch the remote of `patrol.pull`, instead of patrolling the stale remote-tracking ref. `sloppatrol doctor` shows the same error.
 
 ## [0.4.1] - 2026-11-18
 
