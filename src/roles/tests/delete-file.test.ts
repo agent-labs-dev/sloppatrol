@@ -61,6 +61,7 @@ describe('refactorer delete_file tool', () => {
       repo,
       '.sloppatrol/sloppatrol.yml',
       `project: { name: shop }
+agent: { runtime: cli, command: "true" }
 checks:
   - name: test
     run: "true"
