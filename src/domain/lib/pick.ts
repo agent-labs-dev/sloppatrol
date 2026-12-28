@@ -8,20 +8,37 @@ type PickSize = {
   maxLines: number;
 };
 
-function scopeLines(opportunity: Opportunity, size?: PickSize): number {
+function scopeLines(opportunity: Opportunity, size?: PickSize): number | undefined {
+  if (!size) return undefined;
+  let total = 0;
+  for (const file of opportunity.files) {
+    const lines = size.fileLines.get(file);
+    if (lines === undefined) return undefined;
+    total += lines;
+  }
+  return total;
+}
+
+function compareScopeLines(a: Opportunity, b: Opportunity, size?: PickSize): number {
   if (!size) return 0;
-  return opportunity.files.reduce((sum, file) => sum + (size.fileLines.get(file) ?? 0), 0);
+  const aLines = scopeLines(a, size);
+  const bLines = scopeLines(b, size);
+  if (aLines === bLines) return 0;
+  if (aLines === undefined) return 1;
+  if (bLines === undefined) return -1;
+  return aLines - bLines;
 }
 
 /**
  * Smaller in-budget opportunities go ahead of oversized whole-file splits so
  * one large split never starves focused refactors; speculative work stays last.
+ * An unmeasured file is treated as large so skipped files never jump ahead.
  */
 function tierOf(opportunity: Opportunity, size?: PickSize): number {
   if (opportunity.strength === 'speculative') return 4;
-  const largeSplit = Boolean(
-    size && opportunity.kind === 'split-module' && scopeLines(opportunity, size) > size.maxLines,
-  );
+  if (!size || opportunity.kind !== 'split-module') return RANK[opportunity.strength];
+  const lines = scopeLines(opportunity, size);
+  const largeSplit = lines === undefined || lines > size.maxLines;
   return RANK[opportunity.strength] + (largeSplit ? 2 : 0);
 }
 
@@ -56,7 +73,7 @@ export function pickOpportunities(
       (a, b) =>
         tierOf(a, limits.size) - tierOf(b, limits.size) ||
         a.attempts - b.attempts ||
-        scopeLines(a, limits.size) - scopeLines(b, limits.size) ||
+        compareScopeLines(a, b, limits.size) ||
         a.files.length - b.files.length ||
         a.id.localeCompare(b.id),
     )

@@ -126,4 +126,56 @@ describe('pickOpportunities', () => {
       'Worth exploring',
     ]);
   });
+
+  it('treats opportunities with unmeasured files as large', () => {
+    const unmeasuredSplit = opportunity({
+      id: '20261228T000001-aaaa',
+      kind: 'split-module',
+      title: 'Split unmeasured file',
+      files: ['src/unmeasured.ts'],
+      strength: 'strong',
+    });
+    const unmeasuredSimplify = opportunity({
+      id: '20261228T000002-bbbb',
+      kind: 'simplify',
+      title: 'Simplify unmeasured file',
+      files: ['src/unmeasured.ts'],
+      strength: 'strong',
+    });
+    const measuredSimplify = opportunity({
+      id: '20261228T000003-cccc',
+      kind: 'simplify',
+      title: 'Simplify measured file',
+      files: ['src/measured.ts'],
+      strength: 'strong',
+    });
+    const measuredWorthExploring = opportunity({
+      id: '20261228T000004-dddd',
+      kind: 'simplify',
+      title: 'Worth exploring measured file',
+      files: ['src/small.ts'],
+      strength: 'worth-exploring',
+    });
+    const fileLines = new Map([
+      ['src/measured.ts', 500],
+      ['src/small.ts', 100],
+    ]);
+
+    const picked = pickOpportunities(
+      [unmeasuredSplit, unmeasuredSimplify, measuredSimplify, measuredWorthExploring],
+      [],
+      {
+        count: 4,
+        maxOpen: 10,
+        size: { fileLines, maxLines: 600 },
+      },
+    );
+
+    expect(picked.map((o) => o.title)).toEqual([
+      'Simplify measured file',
+      'Simplify unmeasured file',
+      'Worth exploring measured file',
+      'Split unmeasured file',
+    ]);
+  });
 });
