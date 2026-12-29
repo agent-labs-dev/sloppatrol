@@ -54,12 +54,66 @@ function displayLine(line: string): string {
   }
 }
 
+/** Extract an error message from a single JSON stdout event (Claude stream-json, Codex, OpenCode). */
+function extractJsonError(line: string): string | undefined {
+  if (!line.trimStart().startsWith('{')) return undefined;
+  try {
+    const event = JSON.parse(line) as {
+      type?: unknown;
+      message?: unknown;
+      error?: unknown;
+      result?: unknown;
+      is_error?: unknown;
+    };
+    if (event.is_error === true && typeof event.result === 'string' && event.result.trim()) {
+      return event.result.trim();
+    }
+    if (event.type !== 'error' && event.type !== 'turn.failed') return undefined;
+    const parts: string[] = [];
+    if (typeof event.message === 'string' && event.message.trim()) parts.push(event.message.trim());
+    if (typeof event.error === 'string' && event.error.trim()) {
+      parts.push(event.error.trim());
+    } else if (event.error && typeof event.error === 'object') {
+      const err = event.error as {
+        name?: unknown;
+        message?: unknown;
+        statusCode?: unknown;
+        status?: unknown;
+        data?: { message?: unknown; statusCode?: unknown; status?: unknown };
+      };
+      const status =
+        typeof err.statusCode === 'number'
+          ? err.statusCode
+          : typeof err.status === 'number'
+            ? err.status
+            : typeof err.data?.statusCode === 'number'
+              ? err.data.statusCode
+              : typeof err.data?.status === 'number'
+                ? err.data.status
+                : undefined;
+      const msg =
+        typeof err.message === 'string' && err.message.trim()
+          ? err.message.trim()
+          : typeof err.data?.message === 'string' && err.data.message.trim()
+            ? err.data.message.trim()
+            : undefined;
+      const prefix = typeof err.name === 'string' && err.name.trim() ? `${err.name.trim()}: ` : '';
+      if (status !== undefined && msg) parts.push(`${prefix}status ${status} ${msg}`);
+      else if (status !== undefined) parts.push(`${prefix}status ${status}`);
+      else if (msg) parts.push(`${prefix}${msg}`);
+    }
+    return parts.length > 0 ? parts.join(' — ') : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * What a CLI printed. `claude -p --output-format json` prints one object with
  * the result and its cost; `codex exec --json` and `opencode run --format
  * json` print one event per line.
  */
-function parseCliOutput(stdout: string): { text: string; costUsd: number; error?: string } {
+function parseCliOutput(stdout: string): { text: string; costUsd: number; error?: string; fatal?: boolean } {
   const trimmed = stdout.trim();
   if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
     try {
@@ -68,15 +122,17 @@ function parseCliOutput(stdout: string): { text: string; costUsd: number; error?
         return {
           text: claude.result,
           costUsd: typeof claude.total_cost_usd === 'number' ? claude.total_cost_usd : 0,
-          ...(claude.is_error === true ? { error: claude.result } : {}),
+          ...(claude.is_error === true ? { error: claude.result, fatal: true } : {}),
         };
       }
     } catch {
       /* not one object: read it line by line */
     }
   }
-  const text = trimmed.split('\n').map(displayLine).filter(Boolean).join('\n');
-  return { text, costUsd: 0 };
+  const lines = trimmed ? trimmed.split('\n') : [];
+  const text = lines.map(displayLine).filter(Boolean).join('\n');
+  const errors = [...new Set(lines.map(extractJsonError).filter((value): value is string => value !== undefined))];
+  return { text, costUsd: 0, ...(errors.length > 0 ? { error: errors.join('\n') } : {}) };
 }
 
 /**
@@ -168,7 +224,7 @@ export class CliRuntime implements Runtime {
       if (parsed.text) emit({ kind: 'thought', summary: parsed.text.slice(-300), costUsd: parsed.costUsd });
       const base = { steps, costUsd: parsed.costUsd, summary: summary || parsed.text, finished };
       if (timedOut) return { ...base, stop: 'timeout' };
-      if (code !== 0 || parsed.error) {
+      if (code !== 0 || (parsed.error && (!finished || parsed.fatal))) {
         const error = parsed.error || stderr.trim().split('\n').slice(-20).join('\n') || `CLI exited ${code}`;
         return {
           ...base,

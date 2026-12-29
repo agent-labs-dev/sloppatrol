@@ -60,7 +60,65 @@ describe('runtime error causes', () => {
     const outcome = await runtime.run(task(tempDir()), () => {});
 
     expect(outcome).toMatchObject({ stop: 'error', cause, finished: false });
+    if (outcome.stop === 'error') {
+      expect(outcome.error).not.toContain('CLI exited');
+    }
   });
+
+  it.each([
+    {
+      name: 'codex JSON events (401, exit 1)',
+      events: [
+        { type: 'thread.started', thread_id: 'test-thread' },
+        { type: 'error', message: 'unexpected status 401 Unauthorized: invalid access token' },
+        { type: 'turn.failed', error: { message: 'unexpected status 401 Unauthorized: invalid access token' } },
+      ],
+      exitCode: 1,
+      cause: 'auth',
+    },
+    {
+      name: 'opencode JSON events (401, exit 0)',
+      events: [
+        {
+          type: 'error',
+          error: {
+            name: 'APIError',
+            data: { message: 'Unauthorized', statusCode: 401, isRetryable: false },
+          },
+        },
+      ],
+      exitCode: 0,
+      cause: 'auth',
+    },
+    {
+      name: 'opencode JSON events (400 prompt too long, exit 0)',
+      events: [
+        {
+          type: 'error',
+          error: {
+            name: 'APIError',
+            data: { message: 'prompt is too long', statusCode: 400, isRetryable: false },
+          },
+        },
+      ],
+      exitCode: 0,
+      cause: 'agent',
+    },
+  ] as const)(
+    'classifies structured CLI stdout error events ($name) as $cause',
+    async ({ events, exitCode, cause }) => {
+      const output = events.map((event) => JSON.stringify(event)).join('\n');
+      const command = `printf '%s\\n' '${output.replaceAll("'", "'\\''")}'; exit ${exitCode}`;
+      const runtime = createRuntime({ runtime: 'cli', command, label: 'scripted' });
+
+      const outcome = await runtime.run(task(tempDir()), () => {});
+
+      expect(outcome).toMatchObject({ stop: 'error', cause, finished: false });
+      if (outcome.stop === 'error') {
+        expect(outcome.error).not.toContain('CLI exited');
+      }
+    },
+  );
 
   it('classifies HTTP 401 as auth and HTTP 403/400 as agent in ModelRuntime', async () => {
     let status = 401;
