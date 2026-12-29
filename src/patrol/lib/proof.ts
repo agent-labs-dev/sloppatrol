@@ -180,6 +180,8 @@ function verdictOf(
   return { improved: true, reason: better.map(show).join(', ') };
 }
 
+type ImprovementOutcome = { ok: true; improvement: Improvement } | { ok: false; error: string };
+
 /**
  * Scores every changed file on the refactor's side twice, before and after,
  * blind and in one session, and decides whether the target metrics improved.
@@ -187,7 +189,7 @@ function verdictOf(
 export async function improvementProof(
   ctx: RoleContext,
   input: { worktree: string; baseSha: string; opportunity: Opportunity; changed: string[]; refactorId: string },
-): Promise<Improvement> {
+): Promise<ImprovementOutcome> {
   const config: LoadedConfig['config'] = ctx.loaded.config;
   const isTest = (path: string) => matchesAny(path, config.tests);
   const onSide = input.changed.filter((path) => isTest(path) === (input.opportunity.side === 'tests'));
@@ -209,9 +211,15 @@ export async function improvementProof(
     ),
   );
   const scored = meanOfJudges(
-    panel,
+    panel.map((judge) => judge.scores),
     units.map((u) => u.label),
   );
+  const missing = units.filter((u) => !scored.has(u.label)).length;
+  const errors = panel.filter((judge) => judge.stop === 'error');
+  if (missing && errors.length) {
+    const detail = [...new Set(errors.map((e) => e.error).filter(Boolean))].join('; ') || 'unknown error';
+    return { ok: false, error: `Assessor failed: ${detail}` };
+  }
   const byVersion = (version: 'before' | 'after') =>
     units.flatMap((u): UnitScores[] =>
       u.version === version && scored.has(u.label)
@@ -228,7 +236,6 @@ export async function improvementProof(
     );
   const before = byVersion('before');
   const after = byVersion('after');
-  const missing = units.filter((u) => !scored.has(u.label)).length;
   // An opportunity recorded under an older rubric can name a metric that no longer exists.
   const targets = (input.opportunity.metrics ?? []).filter(isMetricId);
   const means = { before: meanScores(before), after: meanScores(after) };
@@ -239,17 +246,20 @@ export async function improvementProof(
         requireGain: gainOf(input.opportunity.kind) === 'metrics',
       });
   return {
-    rubric: RUBRIC_VERSION,
-    judges: config.metrics.judges,
-    targets,
-    ...means,
-    units: files.map((f) => ({
-      path: f.path,
-      before: before.find((u) => u.path === f.path),
-      after: after.find((u) => u.path === f.path),
-    })),
-    signals: { before: sumSignals(before.map((u) => u.signals)), after: sumSignals(after.map((u) => u.signals)) },
-    ...verdict,
+    ok: true,
+    improvement: {
+      rubric: RUBRIC_VERSION,
+      judges: config.metrics.judges,
+      targets,
+      ...means,
+      units: files.map((f) => ({
+        path: f.path,
+        before: before.find((u) => u.path === f.path),
+        after: after.find((u) => u.path === f.path),
+      })),
+      signals: { before: sumSignals(before.map((u) => u.signals)), after: sumSignals(after.map((u) => u.signals)) },
+      ...verdict,
+    },
   };
 }
 

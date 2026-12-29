@@ -3,6 +3,7 @@
 // FAKE_AGENT_<ROLE> (role = second argument), in order:
 //   {"tool": "name", "input": {...}, "mustSucceed": false}
 //   {"edit": {"file", "from", "to"}}   edits a file in the working directory
+//   {"error": "message"}   exits with an error result like `claude -p --output-format json`
 //   {"assess": [{"contains": "text", "score": 3}, {"score": 2}]}   scores every
 //     unit an assessor gets: each metric gets the score of the first rule whose
 //     `contains` is in the unit's text (a rule without one matches all)
@@ -30,6 +31,11 @@ while (steps.length) {
   if (step.hang) {
     await new Promise((done) => setTimeout(done, step.hang));
     continue;
+  }
+  if (step.error) {
+    await client.close();
+    console.log(JSON.stringify({ result: step.error, is_error: true, total_cost_usd: 0 }));
+    process.exit(1);
   }
   if (step.edit) {
     const text = readFileSync(step.edit.file, 'utf8');

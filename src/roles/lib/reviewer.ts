@@ -1,4 +1,4 @@
-import { repoTools, runRole, str, tool } from '../../agents/index.js';
+import { type RoleOutcome, repoTools, runRole, str, tool } from '../../agents/index.js';
 import { resolveRuntime } from '../../config/index.js';
 import type { GateVerdict, Opportunity, Review } from '../../domain/index.js';
 import { verdictMarkdown } from '../../gate/index.js';
@@ -9,9 +9,12 @@ import { opportunityMarkdown } from './refactorer.js';
 
 const MAX_DIFF = 60_000;
 
+type ReviewResult = RoleOutcome & { decision?: Review };
+
 /**
- * One reviewer session on a committed refactor. A reviewer that never
- * gives a verdict rejects: the reviewer can only veto (ADR 0001).
+ * One reviewer session on a committed refactor. Returns the session outcome
+ * and any recorded verdict so the gate can distinguish a runtime error from a
+ * reviewer that stopped without a verdict (ADR 0001).
  */
 export async function review(
   ctx: RoleContext,
@@ -24,7 +27,7 @@ export async function review(
     /** The proof so far, as markdown. */
     proof: string;
   },
-): Promise<Review> {
+): Promise<ReviewResult> {
   let decision: Review | undefined;
   const decide = (approve: boolean) =>
     tool(
@@ -69,11 +72,5 @@ export async function review(
     store: ctx.store,
     log: ctx.log,
   });
-  return (
-    decision ?? {
-      approve: false,
-      reasons: `The reviewer gave no verdict (${outcome.error ?? outcome.stop}).`,
-      rules: '',
-    }
-  );
+  return { ...outcome, ...(decision ? { decision } : {}) };
 }

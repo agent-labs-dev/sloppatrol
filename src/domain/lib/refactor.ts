@@ -29,6 +29,8 @@ export type Refactor = {
   reason?: string;
   /** The refactorer session hit its timeout; a completion session took over its worktree. */
   timedOut?: boolean;
+  /** An agent runtime failed during verification (for example, an auth or API error), so this attempt did not count against the opportunity. */
+  runtimeError?: boolean;
   createdAt: string;
   updatedAt: string;
 };

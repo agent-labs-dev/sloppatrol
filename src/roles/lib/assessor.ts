@@ -1,4 +1,4 @@
-import { finishTool, runRole, str, tool } from '../../agents/index.js';
+import { finishTool, type RoleOutcome, runRole, str, tool } from '../../agents/index.js';
 import { resolveRuntime } from '../../config/index.js';
 import { isMetricId, type MetricId, type MetricScore } from '../../domain/index.js';
 import { measure, metricsFor, rubricMarkdown } from '../../metrics/index.js';
@@ -8,6 +8,7 @@ import { ASSESSOR } from './prompts.js';
 /** One file to judge. `label` is all the assessor knows it by. */
 export type AssessUnit = { label: string; path: string; text: string; isTest: boolean };
 export type AssessedScores = Map<string, Partial<Record<MetricId, MetricScore>>>;
+type AssessResult = RoleOutcome & { scores: AssessedScores };
 
 const PAGE = 400;
 
@@ -19,7 +20,7 @@ const PAGE = 400;
 export async function assess(
   ctx: RoleContext,
   input: { units: AssessUnit[]; subject: string; workdir: string; blind: boolean },
-): Promise<AssessedScores> {
+): Promise<AssessResult> {
   const scored: AssessedScores = new Map();
   const unit = (label: string) => {
     const found = input.units.find((u) => u.label === label);
@@ -94,7 +95,7 @@ export async function assess(
   const blind = input.blind
     ? '\n\nSome units are two versions of the same file. You do not know which one is newer, and it does not matter: score each on its own against the rubric.'
     : '';
-  await runRole({
+  const outcome = await runRole({
     role: 'assessor',
     runtime: ctx.runtimeFor(resolveRuntime(ctx.loaded.config, 'assessor')),
     system: `${await systemPrompt(
@@ -110,5 +111,5 @@ export async function assess(
     store: ctx.store,
     log: ctx.log,
   });
-  return scored;
+  return { ...outcome, scores: scored };
 }

@@ -79,6 +79,7 @@ export async function attempt(
 }
 
 async function settleOpportunity(ctx: RoleContext, opportunity: Opportunity, result: Refactor): Promise<void> {
+  if (result.runtimeError) return;
   const attempts = opportunity.attempts + 1;
   const spent = result.status !== 'verified' && attempts >= ctx.loaded.config.agents.refactorer.maxAttempts;
   await ctx.store.saveOpportunity({
