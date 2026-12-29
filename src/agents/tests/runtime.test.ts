@@ -62,7 +62,7 @@ describe('runtime error causes', () => {
     expect(outcome).toMatchObject({ stop: 'error', cause, finished: false });
   });
 
-  it('classifies HTTP 401/403 as auth and HTTP 400 as agent in ModelRuntime', async () => {
+  it('classifies HTTP 401 as auth and HTTP 403/400 as agent in ModelRuntime', async () => {
     let status = 401;
     const server = createServer((_req, res) => {
       res.writeHead(status, { 'content-type': 'application/json' });
@@ -85,7 +85,7 @@ describe('runtime error causes', () => {
       expect(await runtime.run(task(dir), () => {})).toMatchObject({ stop: 'error', cause: 'auth', finished: false });
 
       status = 403;
-      expect(await runtime.run(task(dir), () => {})).toMatchObject({ stop: 'error', cause: 'auth', finished: false });
+      expect(await runtime.run(task(dir), () => {})).toMatchObject({ stop: 'error', cause: 'agent', finished: false });
 
       status = 400;
       expect(await runtime.run(task(dir), () => {})).toMatchObject({ stop: 'error', cause: 'agent', finished: false });
