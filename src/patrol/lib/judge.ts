@@ -20,7 +20,7 @@ import { proofMarkdown } from './proof-text.js';
 
 export type Judgement =
   | ({ status: 'verified' | 'rejected' } & Pick<Refactor, 'reason' | 'verdict' | 'proof' | 'diffStat'>)
-  | ({ status: 'failed'; runtimeError: true } & Pick<Refactor, 'reason' | 'verdict' | 'proof' | 'diffStat'>);
+  | ({ status: 'failed'; authError: true } & Pick<Refactor, 'reason' | 'verdict' | 'proof' | 'diffStat'>);
 
 const GUARDS = [
   'one side',
@@ -158,7 +158,7 @@ export async function judge(
   if (config.metrics.enabled) {
     const changed = await changedFiles(worktree, baseSha);
     const result = await improvementProof(ctx, { worktree, baseSha, opportunity, changed, refactorId: id });
-    if (!result.ok) return { status: 'failed', runtimeError: true, reason: result.error, verdict, proof };
+    if (!result.ok) return { status: 'failed', authError: true, reason: result.error, verdict, proof };
     proof.improvement = result.improvement;
     await save({ proof });
     if (!proof.improvement.improved) return reject(proof.improvement.reason, verdict, proof);
@@ -173,18 +173,18 @@ export async function judge(
       verdict,
       proof: proofMarkdown(proof),
     });
-    if (!reviewed.decision && reviewed.stop === 'error') {
+    if (!reviewed.decision && reviewed.stop === 'error' && reviewed.cause === 'auth') {
       return {
         status: 'failed',
-        runtimeError: true,
-        reason: `Reviewer failed: ${reviewed.error ?? 'unknown error'}`,
+        authError: true,
+        reason: `Reviewer failed: ${reviewed.error}`,
         verdict,
         proof,
       };
     }
     const decision = reviewed.decision ?? {
       approve: false,
-      reasons: `The reviewer gave no verdict (${reviewed.error ?? reviewed.stop}).`,
+      reasons: `The reviewer gave no verdict (${reviewed.stop === 'error' ? reviewed.error : reviewed.stop}).`,
       rules: '',
     };
     proof.rules = { sources: (await ctx.rules(opportunity.files)).sources, compliance: decision.rules };

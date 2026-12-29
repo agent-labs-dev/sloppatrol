@@ -51,20 +51,30 @@ export async function runRole(run: RoleRun): Promise<RoleOutcome & { sessionId: 
       record,
     );
   } catch (error) {
-    outcome = { stop: 'error', steps: 0, costUsd: 0, finished: false, error: (error as Error).message };
+    outcome = {
+      stop: 'error',
+      cause: 'agent',
+      steps: 0,
+      costUsd: 0,
+      finished: false,
+      error: (error as Error).message,
+    };
   }
   record({
     kind: outcome.stop === 'error' ? 'error' : 'finish',
-    summary: outcome.error
-      ? `Stopped: ${outcome.error}`
-      : `Finished (${outcome.stop}): ${outcome.summary ?? ''}`.slice(0, 500),
+    summary:
+      outcome.stop === 'error'
+        ? `Stopped: ${outcome.error}`
+        : `Finished (${outcome.stop}): ${outcome.summary ?? ''}`.slice(0, 500),
     costUsd: outcome.costUsd,
   });
   await Promise.all(writes);
   await run.store.setStatus({
     role: run.role,
     state: outcome.stop === 'error' ? 'failed' : 'done',
-    detail: (outcome.error ?? outcome.summary ?? outcome.stop).split('\n')[0]!.slice(0, 200),
+    detail: (outcome.stop === 'error' ? outcome.error : (outcome.summary ?? outcome.stop))
+      .split('\n')[0]!
+      .slice(0, 200),
     sessionId,
     subject: run.subject,
   });

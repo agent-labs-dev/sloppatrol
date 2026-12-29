@@ -5,9 +5,33 @@ import { join } from 'node:path';
 import type { RoleRuntime } from '../../config/index.js';
 import { stopGroup, track } from '../../processes/index.js';
 import { serveTools } from './mcp-server.js';
-import type { EventSink, RoleOutcome, RoleTask, Runtime } from './types.js';
+import type { ErrorCause, EventSink, RoleOutcome, RoleTask, Runtime } from './types.js';
 
 type CliUse = Extract<RoleRuntime, { runtime: 'cli' }>;
+
+/**
+ * Matches authentication failures reported by local agent CLIs (Claude Code,
+ * Codex, OpenCode) without matching per-prompt API errors such as HTTP 400
+ * prompt-too-long messages or incidental numbers.
+ */
+const AUTH_ERROR = new RegExp(
+  [
+    String.raw`(?:^|\b(?:api\s+error|http|status(?:\s+code)?|error)[\s:]+)401\b`,
+    String.raw`\b401\s+(?:unauthorized|unauthenticated|authentication)`,
+    String.raw`\bfailed\s+to\s+authenticate\b`,
+    String.raw`\bauthentication[_\s-]+(?:error|failed)\b`,
+    String.raw`\b(?:unauthorized|unauthenticated)\b`,
+    String.raw`\b(?:invalid|incorrect|expired|revoked)\s+(?:api[\s_-]?key|x-api-key|(?:oauth|bearer|access|refresh|sandbox|auth(?:entication)?)\s+token)\b`,
+    String.raw`\binvalid_api_key\b`,
+    String.raw`\btoken[_\s-]+(?:expired|has\s+expired|is\s+expired|is\s+no\s+longer\s+valid)\b`,
+    String.raw`\b(?:not\s+logged\s+in|please\s+run\s+\/login)\b`,
+  ].join('|'),
+  'i',
+);
+
+function classifyCliError(error: string): ErrorCause {
+  return AUTH_ERROR.test(error) ? 'auth' : 'agent';
+}
 
 function quote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
@@ -145,16 +169,19 @@ export class CliRuntime implements Runtime {
       const base = { steps, costUsd: parsed.costUsd, summary: summary || parsed.text, finished };
       if (timedOut) return { ...base, stop: 'timeout' };
       if (code !== 0 || parsed.error) {
+        const error = parsed.error || stderr.trim().split('\n').slice(-20).join('\n') || `CLI exited ${code}`;
         return {
           ...base,
           stop: 'error',
-          error: parsed.error || stderr.trim().split('\n').slice(-20).join('\n') || `CLI exited ${code}`,
+          cause: classifyCliError(error),
+          error,
         };
       }
       if (!finished && task.tools.some((tool) => tool.name === 'finish')) {
         return {
           ...base,
           stop: 'error',
+          cause: 'agent',
           error: 'CLI exited without completing the finish tool. Check tool approvals and agent output.',
         };
       }

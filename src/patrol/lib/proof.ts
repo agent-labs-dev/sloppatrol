@@ -215,9 +215,9 @@ export async function improvementProof(
     units.map((u) => u.label),
   );
   const missing = units.filter((u) => !scored.has(u.label)).length;
-  const errors = panel.filter((judge) => judge.stop === 'error');
-  if (missing && errors.length) {
-    const detail = [...new Set(errors.map((e) => e.error).filter(Boolean))].join('; ') || 'unknown error';
+  const authErrors = panel.flatMap((judge) => (judge.stop === 'error' && judge.cause === 'auth' ? [judge.error] : []));
+  if (missing && authErrors.length) {
+    const detail = [...new Set(authErrors.filter(Boolean))].join('; ') || 'unknown error';
     return { ok: false, error: `Assessor failed: ${detail}` };
   }
   const byVersion = (version: 'before' | 'after') =>

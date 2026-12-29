@@ -89,7 +89,8 @@ export class ModelRuntime implements Runtime {
       });
       if (!response.ok) {
         const error = `${response.status} ${(await response.text()).slice(0, 500)}`;
-        return { stop: 'error', steps: budget.calls, costUsd, error, finished: false };
+        const cause = response.status === 401 || response.status === 403 ? 'auth' : 'agent';
+        return { stop: 'error', cause, steps: budget.calls, costUsd, error, finished: false };
       }
       const payload = (await response.json()) as Record<string, unknown>;
       costUsd += Number((payload.usage as { cost?: number } | undefined)?.cost ?? 0);

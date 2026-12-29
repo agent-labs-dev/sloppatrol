@@ -121,7 +121,7 @@ describe('a patrol', () => {
       },
       () => {},
     );
-    expect(outcome).toMatchObject({ stop: 'error', finished: false });
+    expect(outcome).toMatchObject({ stop: 'error', cause: 'agent', finished: false });
   });
 
   it('surveys, refactors, verifies and opens a pull request; a merge finishes the opportunity', async () => {
@@ -1059,7 +1059,7 @@ export function receipt(items) {
     expect(github.pullRequests).toHaveLength(1);
   });
 
-  it('marks an assessor runtime error as failed and keeps opportunity attempts unchanged', async () => {
+  it('marks an assessor auth error as failed and keeps opportunity attempts unchanged', async () => {
     const { repo, loaded, deps } = await setUp(false);
     await deps.store.saveOpportunity(opportunity({ attempts: 1 }));
     script('refactorer', [
@@ -1077,8 +1077,8 @@ export function receipt(items) {
     expect((await deps.store.listOpportunities())[0]).toMatchObject({ status: 'open', attempts: 1 });
     expect(gitIn(loaded.source, 'branch', '--list', 'sloppatrol/*')).toBe('');
 
-    // A later retry does not treat the assessor runtime error as a rejected approach.
-    const briefFile = join(repo, '.sloppatrol/runs/after-runtime-error-brief.txt');
+    // A later retry does not treat the assessor auth error as a rejected approach.
+    const briefFile = join(repo, '.sloppatrol/runs/after-auth-error-brief.txt');
     script('refactorer', [
       { tool: 'get_opportunity', saveTo: briefFile },
       { edit: { file: 'src/price.js', from: LOOP, to: REDUCE } },
@@ -1093,7 +1093,7 @@ export function receipt(items) {
     expect(readFileSync(briefFile, 'utf8')).not.toContain('401 token expired');
   });
 
-  it('marks a reviewer runtime error as failed and keeps opportunity attempts unchanged', async () => {
+  it('marks a reviewer auth error as failed and keeps opportunity attempts unchanged', async () => {
     const { loaded, deps } = await setUp(false);
     await deps.store.saveOpportunity(opportunity({ attempts: 1 }));
     script('refactorer', [
@@ -1126,6 +1126,89 @@ export function receipt(items) {
     expect(refactor.status).toBe('rejected');
     expect(refactor.reason).toBe('The assessor did not score 2 unit(s).');
     expect((await deps.store.listOpportunities())[0]).toMatchObject({ status: 'exhausted', attempts: 2 });
+  });
+
+  it('rejects and counts an attempt when the assessor exits without finish or hits a non-auth API error', async () => {
+    const { loaded, deps } = await setUp(false);
+    const noFinishOpp = opportunity({ id: '20260101T000001-nofin', attempts: 1 });
+    await deps.store.saveOpportunity(noFinishOpp);
+    script('refactorer', [
+      { edit: { file: 'src/price.js', from: LOOP, to: REDUCE } },
+      { tool: 'finish', input: { summary: 'total() uses reduce.' } },
+    ]);
+    script('assessor', []);
+
+    const noFinish = await refactorNow(loaded, deps, noFinishOpp.id);
+
+    expect(noFinish.status).toBe('rejected');
+    expect(noFinish.reason).toBe('The assessor did not score 2 unit(s).');
+    expect((await deps.store.getOpportunity(noFinishOpp.id))!).toMatchObject({ status: 'exhausted', attempts: 2 });
+
+    const promptTooLongOpp = opportunity({
+      id: '20260101T000002-long',
+      fingerprint: fingerprintOf('dedupe', ['src/price.js']),
+      kind: 'dedupe',
+      attempts: 1,
+    });
+    await deps.store.saveOpportunity(promptTooLongOpp);
+    script('refactorer', [
+      { edit: { file: 'src/price.js', from: LOOP, to: REDUCE } },
+      { tool: 'finish', input: { summary: 'total() uses reduce.' } },
+    ]);
+    script('assessor', [{ error: 'API Error: 400 prompt is too long: 210401 tokens > 200000 maximum' }]);
+
+    const promptTooLong = await refactorNow(loaded, deps, promptTooLongOpp.id);
+
+    expect(promptTooLong.status).toBe('rejected');
+    expect(promptTooLong.reason).toBe('The assessor did not score 2 unit(s).');
+    expect((await deps.store.getOpportunity(promptTooLongOpp.id))!).toMatchObject({
+      status: 'exhausted',
+      attempts: 2,
+    });
+  });
+
+  it('rejects and counts an attempt when the reviewer hits a non-auth API error', async () => {
+    const { loaded, deps } = await setUp(false);
+    await deps.store.saveOpportunity(opportunity({ attempts: 1 }));
+    script('refactorer', [
+      { edit: { file: 'src/price.js', from: LOOP, to: REDUCE } },
+      { tool: 'finish', input: { summary: 'total() uses reduce.' } },
+    ]);
+    script('assessor', reduceIsBetter);
+    script('reviewer', [{ error: 'API Error: 400 prompt is too long: 210401 tokens > 200000 maximum' }]);
+
+    const refactor = await refactorNow(loaded, deps);
+
+    expect(refactor.status).toBe('rejected');
+    expect(refactor.reason).toContain('400 prompt is too long');
+    expect((await deps.store.listOpportunities())[0]).toMatchObject({ status: 'exhausted', attempts: 2 });
+  });
+
+  it('marks a refactorer auth error as failed and keeps opportunity attempts unchanged', async () => {
+    const { repo, loaded, deps } = await setUp(false);
+    await deps.store.saveOpportunity(opportunity({ attempts: 1 }));
+    script('refactorer', [{ error: 'Failed to authenticate. API Error: 401 this sandbox token is no longer valid' }]);
+
+    const first = await refactorNow(loaded, deps);
+
+    expect(first.status).toBe('failed');
+    expect(first.reason).toContain('401 this sandbox token is no longer valid');
+    expect((await deps.store.listOpportunities())[0]).toMatchObject({ status: 'open', attempts: 1 });
+    expect(gitIn(loaded.source, 'branch', '--list', 'sloppatrol/*')).toBe('');
+
+    const briefFile = join(repo, '.sloppatrol/runs/after-refactorer-auth-error-brief.txt');
+    script('refactorer', [
+      { tool: 'get_opportunity', saveTo: briefFile },
+      { edit: { file: 'src/price.js', from: LOOP, to: REDUCE } },
+      { tool: 'finish', input: { summary: 'total() uses reduce.' } },
+    ]);
+    script('assessor', reduceIsBetter);
+    script('reviewer', approve);
+
+    const second = await refactorNow(loaded, deps);
+
+    expect(second.status).toBe('verified');
+    expect(readFileSync(briefFile, 'utf8')).not.toContain('401 this sandbox token is no longer valid');
   });
 
   it('counts an attempt when a refactor fails during the refactorer session or attempt work', async () => {

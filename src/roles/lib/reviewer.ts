@@ -13,8 +13,8 @@ type ReviewResult = RoleOutcome & { decision?: Review };
 
 /**
  * One reviewer session on a committed refactor. Returns the session outcome
- * and any recorded verdict so the gate can distinguish a runtime error from a
- * reviewer that stopped without a verdict (ADR 0001).
+ * and any recorded verdict so the gate can distinguish an authentication error
+ * from a reviewer that stopped without a verdict (ADR 0001).
  */
 export async function review(
   ctx: RoleContext,
