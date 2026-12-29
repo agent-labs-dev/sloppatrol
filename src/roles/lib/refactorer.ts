@@ -91,7 +91,7 @@ export async function refactor(
       (r) =>
         r.opportunityId === opportunity.id &&
         r.id !== input.refactorId &&
-        (r.status === 'rejected' || r.status === 'failed'),
+        (r.status === 'rejected' || (r.status === 'failed' && !r.authError)),
     )
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const checkRuns = prior.length > 0 ? await ctx.store.listCheckRuns() : [];

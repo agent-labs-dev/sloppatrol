@@ -33,15 +33,19 @@ export type RoleTask = {
   workdir: string;
 };
 
-export type RoleOutcome = {
-  stop: 'done' | 'max-steps' | 'budget' | 'timeout' | 'error';
+export type ErrorCause = 'auth' | 'agent';
+
+type OutcomeBase = {
   steps: number;
   costUsd: number;
   /** The finishing tool's text, or the agent's last text. */
   summary?: string;
   finished: boolean;
-  error?: string;
 };
+
+export type RoleOutcome =
+  | (OutcomeBase & { stop: 'done' | 'max-steps' | 'budget' | 'timeout' })
+  | (OutcomeBase & { stop: 'error'; cause: ErrorCause; error: string });
 
 export type EventSink = (event: Omit<AgentEvent, 'at' | 'sessionId' | 'role'>) => void;
 

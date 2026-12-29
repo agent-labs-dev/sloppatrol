@@ -71,8 +71,8 @@ async function assessInBatches(
     (batch) => () => assess(ctx, { units: batch, subject: input.subject, workdir: input.dir, blind: false }),
   );
   const all: AssessedScores = new Map();
-  for (const scored of await inPool(config.metrics.parallel, sessions))
-    for (const [label, scores] of scored) all.set(label, scores);
+  for (const result of await inPool(config.metrics.parallel, sessions))
+    for (const [label, scores] of result.scores) all.set(label, scores);
   return all;
 }
 

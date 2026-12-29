@@ -29,6 +29,8 @@ export type Refactor = {
   reason?: string;
   /** The refactorer session hit its timeout; a completion session took over its worktree. */
   timedOut?: boolean;
+  /** An agent session failed to authenticate (for example, an expired token), so this attempt did not count against the opportunity. */
+  authError?: boolean;
   createdAt: string;
   updatedAt: string;
 };

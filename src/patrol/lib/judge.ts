@@ -18,7 +18,9 @@ import { type RoleContext, review } from '../../roles/index.js';
 import { changedFiles, heldProof, improvementProof, mutationProof } from './proof.js';
 import { proofMarkdown } from './proof-text.js';
 
-export type Judgement = Pick<Refactor, 'status' | 'reason' | 'verdict' | 'proof' | 'diffStat'>;
+export type Judgement =
+  | ({ status: 'verified' | 'rejected' } & Pick<Refactor, 'reason' | 'verdict' | 'proof' | 'diffStat'>)
+  | ({ status: 'failed'; authError: true } & Pick<Refactor, 'reason' | 'verdict' | 'proof' | 'diffStat'>);
 
 const GUARDS = [
   'one side',
@@ -155,13 +157,15 @@ export async function judge(
 
   if (config.metrics.enabled) {
     const changed = await changedFiles(worktree, baseSha);
-    proof.improvement = await improvementProof(ctx, { worktree, baseSha, opportunity, changed, refactorId: id });
+    const result = await improvementProof(ctx, { worktree, baseSha, opportunity, changed, refactorId: id });
+    if (!result.ok) return { status: 'failed', authError: true, reason: result.error, verdict, proof };
+    proof.improvement = result.improvement;
     await save({ proof });
     if (!proof.improvement.improved) return reject(proof.improvement.reason, verdict, proof);
   }
 
   if (config.agents.reviewer.enabled) {
-    const decision = await review(ctx, {
+    const reviewed = await review(ctx, {
       opportunity,
       worktree,
       baseSha,
@@ -169,6 +173,20 @@ export async function judge(
       verdict,
       proof: proofMarkdown(proof),
     });
+    if (!reviewed.decision && reviewed.stop === 'error' && reviewed.cause === 'auth') {
+      return {
+        status: 'failed',
+        authError: true,
+        reason: `Reviewer failed: ${reviewed.error}`,
+        verdict,
+        proof,
+      };
+    }
+    const decision = reviewed.decision ?? {
+      approve: false,
+      reasons: `The reviewer gave no verdict (${reviewed.stop === 'error' ? reviewed.error : reviewed.stop}).`,
+      rules: '',
+    };
     proof.rules = { sources: (await ctx.rules(opportunity.files)).sources, compliance: decision.rules };
     verdict.review = decision;
     if (!decision.approve) return reject(decision.reasons, verdict, proof);

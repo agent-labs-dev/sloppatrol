@@ -50,7 +50,13 @@ export async function attempt(
     await addWorktree(source, worktree, branch, baseSha);
     await prepare(config.prepare, worktree, log);
     const outcome = await refactor(ctx, { opportunity, worktree, baseSha, refactorId: id, branch });
-    if (outcome.stop === 'error') return await save({ status: 'failed', reason: outcome.error });
+    if (outcome.stop === 'error') {
+      return await save({
+        status: 'failed',
+        reason: outcome.error,
+        ...(outcome.cause === 'auth' ? { authError: true } : {}),
+      });
+    }
     // The deterministic tidy-up pass, before the gate looks at the change: a
     // session that ran out of time must not fail a check on residue it can
     // clear mechanically (an import its edit made unused).
@@ -79,6 +85,7 @@ export async function attempt(
 }
 
 async function settleOpportunity(ctx: RoleContext, opportunity: Opportunity, result: Refactor): Promise<void> {
+  if (result.authError) return;
   const attempts = opportunity.attempts + 1;
   const spent = result.status !== 'verified' && attempts >= ctx.loaded.config.agents.refactorer.maxAttempts;
   await ctx.store.saveOpportunity({
