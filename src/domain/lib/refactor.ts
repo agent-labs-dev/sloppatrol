@@ -6,7 +6,7 @@ import type { Proof } from './proof.js';
  * - verified: the gate passed; the branch waits for publication.
  * - rejected: the gate failed. The worktree is gone.
  * - failed: the refactorer or Sloppatrol stopped with an error.
- * - published: a pull request is open.
+ * - published: a pull request is open. The worktree is gone.
  * - merged / closed: what GitHub says happened to the pull request.
  */
 type RefactorStatus = 'working' | 'verified' | 'rejected' | 'failed' | 'published' | 'merged' | 'closed';

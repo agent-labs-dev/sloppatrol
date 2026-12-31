@@ -40,6 +40,19 @@ async function migrateWorktree(loaded: LoadedConfig, deps: PatrolDeps, refactor:
   await rm(legacy, { recursive: true });
 }
 
+/** Removes a published refactor's local worktree and branch without failing publication. */
+async function removePublishedWorktree(loaded: LoadedConfig, deps: PatrolDeps, refactor: Refactor): Promise<void> {
+  try {
+    await removeWorktree(loaded.source, refactor.worktree, refactor.branch);
+    const cached = deps.store.workspacePath('worktrees', refactor.id);
+    if (resolve(cached) !== resolve(refactor.worktree) && existsSync(cached)) {
+      await removeWorktree(loaded.source, cached);
+    }
+  } catch (error) {
+    deps.log(`worktree cleanup failed for ${refactor.id}: ${(error as Error).message}`);
+  }
+}
+
 /** verified: how many verified refactors this run found to publish. */
 export type Published = { urls: string[]; errors: string[]; dryRun: boolean; verified: number };
 
@@ -72,6 +85,7 @@ export async function publish(loaded: LoadedConfig, deps: PatrolDeps, dryRun?: b
       await deps.store.saveRefactor({ ...refactor, status: 'published', prUrl: url, updatedAt: now });
       await deps.store.saveOpportunity({ ...opportunity, status: 'proposed', updatedAt: now });
       result.urls.push(url);
+      await removePublishedWorktree(loaded, deps, refactor);
     } catch (error) {
       result.errors.push(`${refactor.id}: ${(error as Error).message}`);
     }
@@ -86,7 +100,7 @@ export async function publish(loaded: LoadedConfig, deps: PatrolDeps, dryRun?: b
 export async function syncGithub(loaded: LoadedConfig, deps: PatrolDeps): Promise<void> {
   for (const refactor of await deps.store.listRefactors()) {
     if (refactor.status !== 'published' || !refactor.prUrl) continue;
-    await migrateWorktree(loaded, deps, refactor);
+    await removePublishedWorktree(loaded, deps, refactor);
     let state: string;
     try {
       state = await deps.github.pullRequestState(refactor.prUrl);
@@ -105,6 +119,5 @@ export async function syncGithub(loaded: LoadedConfig, deps: PatrolDeps): Promis
         reason: merged ? undefined : 'Its pull request was closed.',
         updatedAt: now,
       });
-    await removeWorktree(loaded.source, refactor.worktree, refactor.branch);
   }
 }
