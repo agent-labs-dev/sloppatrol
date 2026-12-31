@@ -162,7 +162,10 @@ describe('a patrol', () => {
     const [scorecard] = await deps.store.listScorecards();
     expect(scorecard?.units.map((u) => u.path).sort()).toEqual(['src/price.js', 'test/price.test.js']);
     expect(scorecard?.means.simplicity).toBe(2);
-    expect(gitIn(pr.worktree, 'show', 'HEAD:src/price.js')).toContain('items.reduce(');
+    expect(gitIn(loaded.source, 'show', `${refactored.headSha}:src/price.js`)).toContain('items.reduce(');
+    expect(existsSync(pr.worktree)).toBe(false);
+    expect(gitIn(loaded.source, 'branch', '--list', refactored.branch)).toBe('');
+    expect(gitIn(loaded.source, 'worktree', 'list', '--porcelain')).not.toContain(pr.worktree);
     const [recorded] = await deps.store.listOpportunities();
     expect(recorded).toMatchObject({ status: 'proposed', kind: 'simplify', side: 'source' });
     const runs = await deps.store.listCheckRuns();
@@ -185,41 +188,30 @@ describe('a patrol', () => {
       { sha: refactored.baseSha, surveyed: 1, refactors: [{ id: refactored.id, status: 'verified' }], published: 1 },
     ]);
 
+    // A previously published open PR with a lingering legacy checkout (and any partial cached copy)
+    // is cleaned up on the next cycle without waiting for merge or close.
     const legacy = deps.store.path('worktrees', refactored.id);
+    const cached = deps.store.workspacePath('worktrees', refactored.id);
     mkdirSync(join(legacy, '..'), { recursive: true });
+    gitIn(loaded.source, 'worktree', 'add', '-q', '-b', refactored.branch, legacy, refactored.headSha!);
     const { cpSync } = await import('node:fs');
-    cpSync(refactored.worktree, legacy, { recursive: true });
-    gitIn(loaded.source, 'worktree', 'repair', legacy);
-    rmSync(refactored.worktree, { recursive: true });
+    cpSync(legacy, cached, { recursive: true });
+    rmSync(join(cached, 'src', 'price.js'));
     await deps.store.saveRefactor({ ...refactored, status: 'published', prUrl: pr.url, worktree: legacy });
     script('surveyor', [{ tool: 'finish', input: { summary: 'Nothing new.' } }]);
     await cycle(loaded, deps);
     expect(existsSync(legacy)).toBe(false);
-    const migrated = (await deps.store.listRefactors())[0]!;
-    expect(migrated.worktree).toBe(deps.store.workspacePath('worktrees', refactored.id));
-    expect(gitIn(migrated.worktree, 'show', 'HEAD:src/price.js')).toContain('items.reduce(');
+    expect(existsSync(cached)).toBe(false);
+    expect(gitIn(loaded.source, 'branch', '--list', refactored.branch)).toBe('');
+    expect((await deps.store.listRefactors())[0]?.status).toBe('published');
 
-    // A crash after copying and repairing but before persisting leaves both
-    // paths. The next cycle must reuse the repaired destination, not fail on
-    // EEXIST or create a nested checkout.
+    // A verified refactor still migrates a legacy checkout (and recovers from an interrupted copy)
+    // without contacting GitHub when publishing is disabled.
     const retryLegacy = deps.store.path('worktrees', refactored.id);
-    const retryRefactor = { ...migrated, worktree: retryLegacy };
-    cpSync(migrated.worktree, retryLegacy, { recursive: true });
-    gitIn(loaded.source, 'worktree', 'repair', retryLegacy);
-    rmSync(join(migrated.worktree, 'src', 'price.js'));
-    await deps.store.saveRefactor(retryRefactor);
-    await cycle(loaded, deps);
-    expect(existsSync(retryLegacy)).toBe(false);
-    expect((await deps.store.listRefactors()).find((item) => item.id === refactored.id)?.worktree).toBe(
-      deps.store.workspacePath('worktrees', refactored.id),
-    );
-    expect(read(migrated.worktree, 'src/price.js')).toContain('items.reduce(');
-
-    // Publishing-disabled upgrades still migrate local source copies without contacting GitHub.
-    cpSync(migrated.worktree, retryLegacy, { recursive: true });
-    gitIn(loaded.source, 'worktree', 'repair', retryLegacy);
-    rmSync(migrated.worktree, { recursive: true });
-    await deps.store.saveRefactor({ ...migrated, status: 'verified', worktree: retryLegacy });
+    gitIn(loaded.source, 'worktree', 'add', '-q', '-b', refactored.branch, retryLegacy, refactored.headSha!);
+    cpSync(retryLegacy, cached, { recursive: true });
+    rmSync(join(cached, 'src', 'price.js'));
+    await deps.store.saveRefactor({ ...refactored, status: 'verified', worktree: retryLegacy });
     loaded.config.github.enabled = false;
     const connected = deps.github;
     deps.github = new (class extends FakeGitHub {
@@ -230,12 +222,31 @@ describe('a patrol', () => {
     expect(await publish(loaded, deps)).toEqual({ urls: [], errors: [], dryRun: true, verified: 1 });
     expect(existsSync(retryLegacy)).toBe(false);
     const localOnly = (await deps.store.listRefactors())[0]!;
-    expect(localOnly.worktree).toBe(migrated.worktree);
+    expect(localOnly.worktree).toBe(cached);
     expect(localOnly.status).toBe('verified');
     expect(read(localOnly.worktree, 'src/price.js')).toContain('items.reduce(');
-    deps.github = connected;
+
+    // Failed publication keeps the verified worktree and branch so the next cycle can retry.
     loaded.config.github.enabled = true;
-    await deps.store.saveRefactor({ ...localOnly, status: 'published' });
+    deps.github = new (class extends FakeGitHub {
+      override async openPullRequest(): Promise<string> {
+        throw new Error('GitHub unavailable');
+      }
+    })();
+    const failedPublish = await publish(loaded, deps);
+    expect(failedPublish.urls).toEqual([]);
+    expect(failedPublish.errors).toEqual([`${refactored.id}: GitHub unavailable`]);
+    expect(existsSync(localOnly.worktree)).toBe(true);
+    expect(gitIn(loaded.source, 'branch', '--list', refactored.branch)).toContain(refactored.branch);
+
+    // A lingering cached worktree on an open published PR is also cleaned up on the next cycle.
+    deps.github = connected;
+    await deps.store.saveRefactor({ ...localOnly, status: 'published', prUrl: pr.url });
+    script('surveyor', [{ tool: 'finish', input: { summary: 'Nothing new.' } }]);
+    await cycle(loaded, deps);
+    expect(existsSync(localOnly.worktree)).toBe(false);
+    expect(gitIn(loaded.source, 'branch', '--list', refactored.branch)).toBe('');
+    expect((await deps.store.listRefactors())[0]?.status).toBe('published');
 
     github.setState(pr.url, 'merged');
     script('surveyor', [{ tool: 'finish', input: { summary: 'Nothing new.' } }]);
