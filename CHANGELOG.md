@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-31
+
 ### Added
 
 - A `delete_file` tool for the refactorer that deletes tracked files inside its worktree under the same side, frozen-file, and symlink rules as edits, so split refactors can remove the old file without wider CLI permissions.
@@ -22,9 +24,6 @@
 ### Fixed
 
 - Publishing a pull request now removes the refactor's worktree and local branch immediately instead of keeping them on disk until the pull request merges or closes. `syncGithub` also removes leftover worktrees for already-published pull requests, and `removeWorktree` prunes stale Git worktree entries when `git worktree remove` fails.
-- Authentication errors in refactorer, assessor, and reviewer sessions (for example, expired tokens returning 401) now mark the refactor as `failed` and leave `opportunity.attempts` unchanged instead of spending an attempt. Non-auth session errors (such as exiting without `finish` or per-prompt API errors) still count against `maxAttempts`.
-- The `maxLines` size guard nets verbatim code blocks moved across files, so splitting a large file counts only the lines that actually changed instead of double-counting every moved line.
-- A cycle fails, with git's error, when it cannot fetch the remote of `patrol.pull`, instead of patrolling the stale remote-tracking ref. `sloppatrol doctor` shows the same error.
 
 ## [0.4.1] - 2026-11-18
 
